@@ -38,10 +38,18 @@ export interface CustomReleaseGroup {
 
 export const CUSTOM_CHANGELOG_DATA: CustomReleaseGroup[] = [
   {
-    version: 'v1.0.0-rc.46+custom',
-    upstreamBase: 'v1.0.0-rc.46',
-    date: '2026-10-23',
+    version: 'v1.0.0-rc.52+custom',
+    upstreamBase: 'v1.0.0-rc.52',
+    date: '2026-11-30',
     items: [
+    {
+      "tag": "chore",
+      "titleEn": "[merge] 合并官方 v1.0.0-rc.52",
+      "titleZh": "[merge] 合并官方 v1.0.0-rc.52",
+      "descEn": "Commit: e44c6c3ea (2026-11-30)",
+      "descZh": "提交: e44c6c3ea · 2026-11-30",
+      "commitHash": "e44c6c3ea"
+    },
     {
       "tag": "fix",
       "titleEn": "[changelog] 保留人工上游合并记录以展示二开系统更新",
@@ -273,14 +281,6 @@ export const CUSTOM_CHANGELOG_DATA: CustomReleaseGroup[] = [
       "descEn": "Commit: bf15be22d (2026-10-14)",
       "descZh": "提交: bf15be22d · 2026-10-14",
       "commitHash": "bf15be22d"
-    },
-    {
-      "tag": "fix",
-      "titleEn": "[ci] 部署脚本防止中断上传污染二进制并加固回滚",
-      "titleZh": "[ci] 部署脚本防止中断上传污染二进制并加固回滚",
-      "descEn": "Commit: 482044d1f (2026-10-14)",
-      "descZh": "提交: 482044d1f · 2026-10-14",
-      "commitHash": "482044d1f"
     }
 ],
   },
