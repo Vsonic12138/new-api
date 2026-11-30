@@ -29,7 +29,7 @@ export const DOCS_MCP_CONFIG = `{
   "mcpServers": {
     "imagegen": {
       "command": "npx",
-      "args": ["-y", "@bigyellow12138/imagegen-mcp@0.5.0"],
+      "args": ["-y", "@bigyellow12138/imagegen-mcp@0.6.0"],
       "env": {
         "IMAGE_API_TOKEN": "sk-your-image-key",
         "IMAGE_API_BASE_URL": "${DOCS_OPENAI_BASE_URL}",
@@ -38,11 +38,11 @@ export const DOCS_MCP_CONFIG = `{
     }
   }
 }`
-export const CLAUDE_MCP_ADD = `claude mcp add --scope user --transport stdio -e IMAGE_API_TOKEN=sk-your-image-key -e IMAGE_API_BASE_URL=${DOCS_OPENAI_BASE_URL} imagegen -- npx -y @bigyellow12138/imagegen-mcp@0.5.0`
+export const CLAUDE_MCP_ADD = `claude mcp add --scope user --transport stdio -e IMAGE_API_TOKEN=sk-your-image-key -e IMAGE_API_BASE_URL=${DOCS_OPENAI_BASE_URL} imagegen -- npx -y @bigyellow12138/imagegen-mcp@0.6.0`
 
 export const CODEX_MCP_CONFIG = `[mcp_servers.imagegen]
 command = "npx"
-args = ["-y", "@bigyellow12138/imagegen-mcp@0.5.0"]
+args = ["-y", "@bigyellow12138/imagegen-mcp@0.6.0"]
 startup_timeout_sec = 60
 tool_timeout_sec = 600
 
@@ -53,7 +53,7 @@ REQUEST_TIMEOUT_MS = "180000"`
 
 export const IMAGE_EDIT_TOOL = `{
   "prompt": "Replace only the background with pale blue; keep the mug shape, red color, angle and lighting",
-  "model": "gpt-image-2.5-sunburst",
+  "model": "gpt-image-2.6-sunburst",
   "images": ["/ABSOLUTE/PATH/source.png"],
   "outputDir": "/ABSOLUTE/PATH/results",
   "n": 1
@@ -61,7 +61,7 @@ export const IMAGE_EDIT_TOOL = `{
 
 export const IMAGE_EDIT_CURL = `curl ${DOCS_ORIGIN}/v1/images/edits \\
   -H "Authorization: Bearer sk-your-image-key" \\
-  -F "model=gpt-image-2.5-sunburst" \\
+  -F "model=gpt-image-2.6-sunburst" \\
   -F "prompt=Replace the background with pale blue; keep the mug unchanged" \\
   -F "image=@/ABSOLUTE/PATH/source.png" \\
   -F "n=1"`
@@ -70,7 +70,7 @@ export const IMAGE_CURL = `curl ${DOCS_ORIGIN}/v1/images/generations \\
   -H "Authorization: Bearer sk-your-api-token" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "model": "gpt-image-2.5-flare",
+    "model": "gpt-image-2.6-flare",
     "prompt": "雨夜的东京小巷，霓虹灯倒映在积水里",
     "size": "1024x1024",
     "n": 1
@@ -85,7 +85,7 @@ client = OpenAI(
 )
 
 result = client.images.generate(
-    model="gpt-image-2.5-flare",
+    model="gpt-image-2.6-flare",
     prompt="雨夜的东京小巷，霓虹灯倒映在积水里",
     size="1024x1024",
     n=1,

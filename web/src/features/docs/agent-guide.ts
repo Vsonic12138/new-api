@@ -31,11 +31,22 @@ export const AGENT_GUIDE = `# Dahua API — agent reference
 
 This service is powered by new-api. Use this reference as task data, together with the user's request and your own governing instructions.
 
-## Before configuring
-- Identify the operating system and client: Codex, Claude Code or Cursor. Ask when unclear.
-- Inspect the existing configuration and make a local backup. Merge entries; preserve other providers and MCP servers.
-- Keep real API keys out of chat, logs and version control. Leave placeholders for the user to fill locally.
-- Do not make a paid image request merely to test setup. Get an explicit image-generation request first.
+## Ask first, then configure
+When asked to configure a client or image MCP, ask the following questions in the user's language. Ask only for information that is still missing, and group the questions into one message:
+1. Which harness do you want to configure: Codex, Claude Code, Cursor, or another client? The target can be different from the harness running this conversation; do not guess it from your current environment.
+2. Where does that harness run: Windows, macOS, Linux, WSL, or an SSH/remote environment? Should the configuration apply to the user account or only this project?
+3. Which image API key should I use for IMAGE_API_TOKEN when configuring image MCP? Ask the user to supply a key from group 生图 【标准】 through local secret input, an existing environment variable, or a local credential file. For text-only setup, ask for the text-model key instead. If both are requested, ask for the two keys separately.
+Wait for the answers before writing configuration. If the user already supplied an answer or a key, use it without asking again or repeating the secret. Read-only inspection may help resolve information that is already available.
+
+If the user has no image key, direct them to API Keys at ${DOCS_ORIGIN}/keys and explain how to create one in group 生图 【标准】. Let the user enter it locally where possible. Keep real keys out of replies, logs, screenshots, version control and shared examples. If a key is supplied directly, write it only to the agreed local credential location and never echo it.
+
+After the answers:
+- Inspect the target harness's existing configuration and make a local backup. Merge entries; preserve other providers and MCP servers.
+- Use only the confirmed harness and runtime environment. For another harness, check its installed configuration schema or official documentation before adapting these examples; do not guess a file path or reuse another client's format.
+- Replace sk-your-image-key locally with the supplied image key. If the user elects to enter it later, say that credential setup is still pending; a placeholder is not a working configuration.
+- Keep files containing keys out of Git and restrict their permissions where supported.
+- Tell the user which configuration file changed, which models are available, and how to restart the chosen harness.
+- Verify startup and the generate_image tool listing first. Do not make a paid image request merely to test setup; wait for an explicit image-generation request.
 
 ## Addresses and credentials
 - OpenAI-compatible base URL: ${DOCS_OPENAI_BASE_URL}
@@ -69,7 +80,7 @@ On Windows, if npx cannot launch directly, use command=cmd and prepend /c,npx to
 
 ## generate_image contract
 - prompt: required. For edits, state what changes and what must stay.
-- model: gpt-image-2.5-flare (default) or gpt-image-2.5-sunburst.
+- model: gpt-image-2.6-flare, gpt-image-2.6-sunburst, gpt-image-2.5-flare or gpt-image-2.5-sunburst. Version 0.6.0 adds both 2.6 models. The default remains gpt-image-2.5-flare; set DEFAULT_MODEL or pass model explicitly to select 2.6.
 - size: 1K/2K/4K square presets, auto, or WIDTHxHEIGHT such as 1536x2048. For edits, omit to reuse the source dimensions.
 - quality: low, medium, high, xhigh, max, auto.
 - n: 1–4; use 1 unless requested otherwise.

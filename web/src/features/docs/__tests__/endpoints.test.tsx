@@ -282,7 +282,7 @@ describe('docs client addresses', () => {
         '{}'
     )
     expect(args.images).toEqual(['/ABSOLUTE/PATH/source.png'])
-    expect(args.model).toBe('gpt-image-2.5-sunburst')
+    expect(args.model).toBe('gpt-image-2.6-sunburst')
     expect(args).not.toHaveProperty('size')
     expect(
       (await screen.findByLabelText('Bash · POST /v1/images/edits')).textContent
