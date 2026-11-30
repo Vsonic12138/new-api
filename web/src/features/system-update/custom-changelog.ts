@@ -43,6 +43,14 @@ export const CUSTOM_CHANGELOG_DATA: CustomReleaseGroup[] = [
     date: '2026-11-30',
     items: [
     {
+      "tag": "fix",
+      "titleEn": "[docs] 保留线上 Image MCP 0.6.0 配置指南",
+      "titleZh": "[docs] 保留线上 Image MCP 0.6.0 配置指南",
+      "descEn": "Commit: eac273f41 (2026-11-30)",
+      "descZh": "提交: eac273f41 · 2026-11-30",
+      "commitHash": "eac273f41"
+    },
+    {
       "tag": "chore",
       "titleEn": "[merge] 合并官方 v1.0.0-rc.52",
       "titleZh": "[merge] 合并官方 v1.0.0-rc.52",
@@ -273,14 +281,6 @@ export const CUSTOM_CHANGELOG_DATA: CustomReleaseGroup[] = [
       "descEn": "Commit: 8db55963a (2026-10-15)",
       "descZh": "提交: 8db55963a · 2026-10-15",
       "commitHash": "8db55963a"
-    },
-    {
-      "tag": "fix",
-      "titleEn": "[ci] 部署脚本改用 SSH 长连接并支持替换步骤可重入",
-      "titleZh": "[ci] 部署脚本改用 SSH 长连接并支持替换步骤可重入",
-      "descEn": "Commit: bf15be22d (2026-10-14)",
-      "descZh": "提交: bf15be22d · 2026-10-14",
-      "commitHash": "bf15be22d"
     }
 ],
   },
