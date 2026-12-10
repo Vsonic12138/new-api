@@ -21,6 +21,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { format } from 'oxfmt'
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const rootDir = path.resolve(__dirname, '../../')
 const targetFile = path.resolve(
@@ -122,7 +124,7 @@ function parseCommitToItem(commit) {
   }
 }
 
-export function syncGitChangelog() {
+export async function syncGitChangelog() {
   const latestTag = getLatestTag()
   const customVersion = `${latestTag}+custom`
   const commits = getRecentCommits()
@@ -220,10 +222,27 @@ export const CUSTOM_CHANGELOG_DATA: CustomReleaseGroup[] = [
 ]
 `
 
-  fs.writeFileSync(targetFile, fileContent, 'utf-8')
+  // Keep the license header byte-for-byte, as the project's formatter does.
+  const headerEnd = fileContent.indexOf('*/\n\n') + '*/\n\n'.length
+  const formatOptions = JSON.parse(
+    fs.readFileSync(path.resolve(__dirname, '../.oxfmtrc.json'), 'utf-8')
+  )
+  const formatted = await format(
+    targetFile,
+    fileContent.slice(headerEnd),
+    formatOptions
+  )
+  if (formatted.errors.length > 0) {
+    throw new Error('Failed to format generated custom changelog')
+  }
+  fs.writeFileSync(
+    targetFile,
+    fileContent.slice(0, headerEnd) + formatted.code,
+    'utf-8'
+  )
   console.log(
     `[sync-git-changelog] Successfully synced ${items.length} custom commits into custom-changelog.ts`
   )
 }
 
-syncGitChangelog()
+await syncGitChangelog()

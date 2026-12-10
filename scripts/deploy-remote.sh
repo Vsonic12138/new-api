@@ -75,7 +75,7 @@ if [[ "$uploaded" -ne 1 ]]; then
 fi
 
 echo "==> 4. 远端解压校验、备份、原子替换并重启容器..."
-EXPECTED_SIZE=$(stat -c %s "$BIN")
+EXPECTED_SIZE=$(wc -c < "$BIN" | tr -d '[:space:]')
 BAK=$(ssh "${SSH_OPTS[@]}" "$TARGET_HOST" \
   "REMOTE_BIN_DIR='$REMOTE_BIN_DIR' KEEP_BACKUPS='$KEEP_BACKUPS' BIN='$BIN' STAMP='$STAMP' EXPECTED_SIZE='$EXPECTED_SIZE' bash -s" <<'REMOTE'
 set -euo pipefail

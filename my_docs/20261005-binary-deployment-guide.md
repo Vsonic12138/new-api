@@ -23,7 +23,7 @@
 
 | 项 | 说明 |
 | :--- | :--- |
-| **本地编译环境** | WSL2 (Ubuntu 22.04), Go 1.25+, Bun 1.4+ |
+| **本地编译环境** | macOS 或 Linux，Go 版本遵循各模块 go.mod，Bun 1.4+ |
 | **服务器地址** | `23.94.237.253`，SSH 端口 `8443` |
 | **SSH 别名配置** | `~/.ssh/config` 中的 `Host dedirock`（免密密钥登录） |
 | **服务器工作目录** | `/opt/new-api/` |
@@ -37,7 +37,7 @@
 
 ## 3. 标准部署步骤
 
-以下操作均在本地项目根目录（WSL 环境）下执行。
+以下操作均在本地项目根目录执行。需要本机 PATH 能找到 `go` 和 `bun`。
 
 ### 步骤 1：前端编译打包
 生成最新的静态文件至 `web/dist`：
@@ -69,7 +69,7 @@ scp new-api-custom.gz "dedirock:/opt/new-api/bin/new-api-custom.new.${STAMP}.gz"
 远端先解压上传的压缩包并校验字节数，再用**重命名**（同分区 rename，零拷贝且原子）完成备份与替换，避免每次部署都复制完整的 138 MB 二进制：
 ```bash
 STAMP="$(date +%Y%m%d-%H%M%S)-$$"      # 与步骤 3 同一取值
-EXPECTED_SIZE=$(stat -c %s new-api-custom)
+EXPECTED_SIZE=$(wc -c < new-api-custom | tr -d '[:space:]')
 
 ssh dedirock "
   set -euo pipefail
@@ -110,6 +110,8 @@ rm -f new-api-custom new-api-custom.gz
 ---
 
 ## 4. 验证检查
+
+更新日志生成器会复用项目格式配置，并原样保留版权头，避免构建仅因格式差异改脏源码。部署脚本本地使用 `wc -c` 取得文件大小，同时兼容 macOS 与 Linux；远端继续使用服务器提供的 `stat -c`。
 
 `scripts/deploy-remote.sh` 已内置健康检查：部署后轮询本机 `http://127.0.0.1:3000/api/status`，最长 30 秒；若未返回 `200`，脚本会自动还原备份、重启容器并以非 0 退出码结束。
 
