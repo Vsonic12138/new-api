@@ -121,3 +121,15 @@ const (
 	MsgChannelUpstreamUpdateFailedChannels  = "channel.upstream_update_failed_channels"
 	MsgChannelUpstreamUpdateMoreOmitted     = "channel.upstream_update_more_omitted"
 )
+
+// Gateway-owned public descriptions of upstream relay failures.
+const (
+	MsgRelayHistoryIncompatible     = "relay_history_incompatible"
+	MsgRelayContextLengthExceeded   = "relay_context_length_exceeded"
+	MsgRelayContentRejected         = "relay_content_rejected"
+	MsgRelayUpstreamRequestRejected = "relay_request_rejected"
+	MsgRelayServiceUnavailable      = "relay_service_unavailable"
+	MsgRelayCapacityUnavailable     = "relay_capacity_unavailable"
+	MsgRelayTimeout                 = "relay_timeout"
+	MsgRelayServiceError            = "relay_service_error"
+)

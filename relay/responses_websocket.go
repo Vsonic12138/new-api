@@ -202,7 +202,7 @@ func (s *responsesWSSession) runRequest(state *responsesWSCallState, message []b
 		// as a normal closure; shutdown itself takes neither lock.
 		outgoing := state.terminal
 		if apiErr != nil {
-			if body, err := buildResponsesWSErrorPayload(envelope.EventID, streamID, apiErr, upstreamURLs...); err == nil {
+			if body, err := buildResponsesWSErrorPayload(envelope.EventID, streamID, service.PublicRelayError(s.publicErrorContext(), apiErr), upstreamURLs...); err == nil {
 				outgoing = &responsesWSMessage{kind: websocket.TextMessage, body: body}
 			}
 		}
@@ -405,7 +405,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 	// the client gets it; without a reply or report instance the events go
 	// out untouched.
 	socket := requestplugin.ResponsesSocket(c, info, func(message []byte) {
-		if err := s.writeClient(websocket.TextMessage, message); err != nil {
+		if err := s.writeClientMessage(websocket.TextMessage, message); err != nil {
 			s.shutdown(websocket.CloseInternalServerErr, "")
 		}
 	})
@@ -414,6 +414,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 	// stopped ends with the error instead.
 	var responseID string
 	terminalOf := func(incoming responsesWSMessage) *responsesWSMessage {
+		incoming.body = service.SanitizeRelayErrorPayload(c, incoming.body, false)
 		if socket != nil && stopErr == nil && incoming.kind == websocket.TextMessage {
 			if body := socket.Terminal(incoming.body); body != nil {
 				incoming.body = body
@@ -423,7 +424,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 		if stopErr == nil {
 			return &incoming
 		}
-		openAIErr := stopErr.ToOpenAIError(common.UpstreamAddresses(c)...)
+		openAIErr := service.PublicRelayError(c, stopErr).ToOpenAIError()
 		body, _ := common.Marshal(&responsesWSErrorEvent{Type: "error", Status: stopErr.StatusCode, EventID: create.EventID, StreamID: create.StreamID, ResponseID: responseID, Error: &openAIErr})
 		return &responsesWSMessage{kind: websocket.TextMessage, body: body}
 	}
@@ -558,7 +559,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			}
 			if stopErr == nil {
 				if socket != nil && incoming.kind == websocket.TextMessage {
-					socket.Event(incoming.body)
+					socket.Event(service.SanitizeRelayErrorPayload(c, incoming.body, false))
 					stopErr = socket.Stopped()
 				} else if err := s.writeClient(incoming.kind, incoming.body); err != nil {
 					s.shutdown(websocket.CloseInternalServerErr, "")
@@ -869,6 +870,11 @@ func (s *responsesWSSession) writeTarget(kind int, message []byte) error {
 }
 
 func (s *responsesWSSession) writeClient(kind int, message []byte) error {
+	message = service.SanitizeRelayErrorPayload(s.publicErrorContext(), message, false)
+	return s.writeClientMessage(kind, message)
+}
+
+func (s *responsesWSSession) writeClientMessage(kind int, message []byte) error {
 	s.clientWriteMu.Lock()
 	defer s.clientWriteMu.Unlock()
 	if err := s.client.SetWriteDeadline(s.clientWriteBudget.Deadline(time.Now(), len(message))); err != nil {
@@ -877,13 +883,21 @@ func (s *responsesWSSession) writeClient(kind int, message []byte) error {
 	return s.client.WriteMessage(kind, message)
 }
 
+// This context contains only connection language and correlation, not the
+// per-response credentials or mutable routing state owned by runCall.
+func (s *responsesWSSession) publicErrorContext() *gin.Context {
+	c := &gin.Context{Request: s.request}
+	c.Set(common.RequestIdKey, s.requestID)
+	return c
+}
+
 func (s *responsesWSSession) sendError(eventID, streamID string, apiErr *types.NewAPIError) {
 	if apiErr == nil {
 		return
 	}
-	payload, err := buildResponsesWSErrorPayload(eventID, streamID, apiErr)
+	payload, err := buildResponsesWSErrorPayload(eventID, streamID, service.PublicRelayError(s.publicErrorContext(), apiErr))
 	if err == nil {
-		_ = s.writeClient(websocket.TextMessage, payload)
+		_ = s.writeClientMessage(websocket.TextMessage, payload)
 	}
 }
 

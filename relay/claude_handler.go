@@ -92,6 +92,13 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 		if err != nil {
 			return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 		}
+		storage, compatibilityCloser, compatibilityErr := relaycommon.CompatibilityStorage(info, storage)
+		if compatibilityErr != nil {
+			return compatibilityErr
+		}
+		if compatibilityCloser != nil {
+			defer compatibilityCloser.Close()
+		}
 		if newAPIError = requestplugin.PassThrough(c, info, storage); newAPIError != nil {
 			return newAPIError
 		}
@@ -122,6 +129,9 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 			if err != nil {
 				return newAPIErrorFromParamOverride(err)
 			}
+		}
+		if jsonData, newAPIError = relaycommon.ApplyRequestCompatibility(info, jsonData); newAPIError != nil {
+			return newAPIError
 		}
 		if newAPIError = requestplugin.Egress(c, info, jsonData); newAPIError != nil {
 			return newAPIError

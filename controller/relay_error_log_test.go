@@ -83,6 +83,10 @@ func TestProcessChannelErrorUsesSnapshotWithoutLeakingChannelMetadata(t *testing
 	adminInfo, ok := storedOther["admin_info"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, []any{"101"}, adminInfo["use_channel"])
+	assert.NotContains(t, stored.Content, "upstream failed")
+	diagnostic, ok := adminInfo["upstream_error"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "upstream failed", diagnostic["message"])
 
 	logs, total, err := model.GetUserLogs(7, model.LogFilter{Type: model.LogTypeError}, 0, 10)
 	require.NoError(t, err)
@@ -93,6 +97,8 @@ func TestProcessChannelErrorUsesSnapshotWithoutLeakingChannelMetadata(t *testing
 	userOther, err := common.StrToMap(logs[0].Other)
 	require.NoError(t, err)
 	assert.NotContains(t, userOther, "admin_info")
+	assert.NotContains(t, logs[0].Content, "upstream failed")
+	assert.NotContains(t, logs[0].Other, "upstream failed")
 	for _, key := range []string{"channel_id", "channel_name", "channel_type"} {
 		assert.NotContains(t, userOther, key)
 	}

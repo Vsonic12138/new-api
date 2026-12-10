@@ -167,6 +167,8 @@ type RelayInfo struct {
 	// RequestPluginSteps is the audit of the request plugin runs, every
 	// stage and attempt in order.
 	RequestPluginSteps []RequestPluginStep
+	// RequestCompatibility contains action names only, never conversation data.
+	RequestCompatibility []string
 	// RequestPluginHeaders are the header.patch effects of the current
 	// attempt's outbound stage; ApplyHeaderOverride applies them last.
 	RequestPluginHeaders []requestpatch.Effect

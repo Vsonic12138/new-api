@@ -97,6 +97,60 @@ func TestPrepareResponsesRequestDeepSeekEffectiveReasoning(t *testing.T) {
 	}
 }
 
+func TestPrepareResponsesThirdPartyCompatibilityAndReplayIsolation(t *testing.T) {
+	settings := model_setting.GetGlobalSettings()
+	previous := settings.PassThroughRequestEnabled
+	settings.PassThroughRequestEnabled = false
+	t.Cleanup(func() { settings.PassThroughRequestEnabled = previous })
+	for _, tc := range []struct {
+		name, effort, override     string
+		enabled, passthrough, want bool
+	}{
+		{name: "disabled by default", effort: "high"},
+		{name: "enabled for third-party OpenAI channel", effort: "high", enabled: true, want: true},
+		{name: "effective override disables thinking", effort: "high", override: "none", enabled: true},
+		{name: "effective override enables thinking", effort: "none", override: "high", enabled: true, want: true},
+		{name: "passthrough gets compatibility", effort: "high", enabled: true, passthrough: true, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := `{"model":"deepseek-flash","reasoning":{"effort":"` + tc.effort + `"},"input":[{"type":"function_call","call_id":"call_1","name":"lookup","arguments":"{}"}]}`
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(raw))
+			c.Request.Header.Set("Content-Type", "application/json")
+			t.Cleanup(func() { common.CleanupBodyStorage(c) })
+			common.SetContextKey(c, constant.ContextKeyOriginalModel, "deepseek-flash")
+			common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeOpenAI)
+			common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, "https://third-party.example")
+			common.SetContextKey(c, constant.ContextKeyChannelSetting, dto.ChannelSettings{PassThroughBodyEnabled: tc.passthrough})
+			common.SetContextKey(c, constant.ContextKeyChannelOtherSetting, dto.ChannelOtherSettings{DeepSeekReasoningReplay: tc.enabled})
+			if tc.override != "" {
+				common.SetContextKey(c, constant.ContextKeyChannelParamOverride, map[string]any{"operations": []any{map[string]any{"path": "reasoning.effort", "mode": "set", "value": tc.override}}})
+			}
+			var request dto.OpenAIResponsesRequest
+			require.NoError(t, common.Unmarshal([]byte(raw), &request))
+			info := relaycommon.GenRelayInfoResponses(c, &request)
+			_, body, closer, apiErr := PrepareResponsesRequest(c, info, &request)
+			require.Nil(t, apiErr)
+			t.Cleanup(func() { require.NoError(t, closer.Close()) })
+			wire, err := io.ReadAll(body)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, gjson.GetBytes(wire, "input.0.type").String() == "reasoning")
+			if tc.want {
+				assert.Equal(t, []string{"deepseek_reasoning_replay"}, info.RequestCompatibility)
+			} else {
+				assert.Empty(t, info.RequestCompatibility)
+			}
+			if tc.passthrough {
+				storage, err := common.GetBodyStorage(c)
+				require.NoError(t, err)
+				original, err := storage.Bytes()
+				require.NoError(t, err)
+				assert.JSONEq(t, raw, string(original))
+			}
+		})
+	}
+}
+
 // finalizedEgressPlugin rejects a body whose first input item is reasoning,
 // which only the DeepSeek finalizer adds to the test request.
 const finalizedEgressPlugin = `export const meta = {apiVersion: 1, key: "rp-finalized-egress", name: "Finalized egress", version: "1.0.0", author: {name: "Test"}};

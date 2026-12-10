@@ -208,6 +208,8 @@ export interface LogOtherData {
     use_channel?: number[]
     local_count_tokens?: boolean
     usage_billing_path?: UsageBillingPath | string
+    request_compatibility?: string[]
+    upstream_error?: { status: number; code: string; message: string }
     channel_affinity?: ChannelAffinityInfo
     // Top-up audit fields (type=1, admin only)
     payment_method?: string
@@ -272,6 +274,10 @@ export interface LogOtherData {
   text_input?: number
   text_output?: number
   cache_tokens?: number
+  /** Public usage facts recorded by the gateway, independent of billing prices. */
+  input_tokens_total?: number
+  cache_write_tokens?: number
+  usage_semantic?: string
   image_cache_tokens?: number
   billing_tokens?: Record<string, number>
   cache_creation_tokens?: number

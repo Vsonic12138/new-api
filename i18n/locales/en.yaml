@@ -98,3 +98,19 @@ channel.upstream_update_failed_channels: "Failed channel IDs (showing {{.Shown}}
 channel.upstream_update_more_omitted: " ({{.Count}} more omitted)"
 
 channel.notify_scheduled_subject: "Channel \"{{.Name}}\" (#{{.Id}}) plugin notification"
+
+relay_history_incompatible: "This conversation cannot continue. Start a new conversation or contact support with the request ID."
+
+relay_context_length_exceeded: "The input is too long. Shorten the conversation history and try again."
+
+relay_content_rejected: "The request was rejected by the model safety policy."
+
+relay_request_rejected: "The model could not process this request. Check the model and request parameters or contact support."
+
+relay_service_unavailable: "The model service is currently unavailable. Try again later or contact support."
+
+relay_capacity_unavailable: "The model service is busy. Try again later."
+
+relay_timeout: "The model response timed out. Try again later."
+
+relay_service_error: "The model service encountered an error. Try again later or contact support."

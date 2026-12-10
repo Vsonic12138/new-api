@@ -1,13 +1,51 @@
 package reasoning
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestDeepSeekReasoningReplayPreservesHistoryAndThinkingIntent(t *testing.T) {
+	for _, tc := range []struct {
+		name, body      string
+		claude, changed bool
+		path, value     string
+	}{
+		{"tool call", `{"model":"deepseek-flash","messages":[{"role":"assistant","tool_calls":[{"id":"call_1"}],"vendor_value":9007199254740993}]}`, false, true, "messages.0.reasoning_content", " "},
+		{"tool result continuation", `{"model":"deepseek-flash","messages":[{"role":"tool","content":"ok"},{"role":"assistant","content":"answer"}]}`, false, true, "messages.1.reasoning_content", " "},
+		{"real reasoning", `{"model":"deepseek-flash","messages":[{"role":"assistant","tool_calls":[{"id":"call_1"}],"reasoning_content":"real reasoning"}]}`, false, false, "messages.0.reasoning_content", "real reasoning"},
+		{"thinking disabled", `{"model":"deepseek-flash","thinking":{"type":"disabled"},"messages":[{"role":"assistant","tool_calls":[{}]}]}`, false, false, "", ""},
+		{"effort disabled", `{"model":"deepseek-flash","reasoning_effort":"none","messages":[{"role":"assistant","tool_calls":[{}]}]}`, false, false, "", ""},
+		{"different model", `{"model":"gpt-example","messages":[{"role":"assistant","tool_calls":[{}]}]}`, false, false, "", ""},
+		{"plain assistant", `{"model":"deepseek-flash","messages":[{"role":"assistant","content":"answer"}]}`, false, false, "", ""},
+		{"Claude tool call", `{"model":"deepseek-flash","messages":[{"role":"assistant","content":[{"type":"tool_use","id":"call_1","name":"lookup","input":{}}]}]}`, true, true, "messages.0.content.0.thinking", " "},
+		{"Claude tool result continuation", `{"model":"deepseek-flash","messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_1","content":"ok"}]},{"role":"assistant","content":[{"type":"text","text":"answer"}]}]}`, true, true, "messages.1.content.0.thinking", " "},
+		{"Claude string continuation retains answer", `{"model":"deepseek-flash","messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_1","content":"ok"}]},{"role":"assistant","content":"answer"}]}`, true, true, "messages.1.content.1.text", "answer"},
+		{"Claude real thinking", `{"model":"deepseek-flash","messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"real reasoning"},{"type":"tool_use","id":"call_1"}]}]}`, true, false, "messages.0.content.0.thinking", "real reasoning"},
+		{"Responses tool call", `{"model":"deepseek-flash","input":[{"type":"function_call","call_id":"call_1","name":"lookup","arguments":"{}"}]}`, false, true, "input.0.content.0.text", " "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := NormalizeDeepSeekReplay([]byte(tc.body), tc.claude)
+			require.NoError(t, err)
+			assert.Equal(t, tc.changed, string(result) != tc.body)
+			if tc.path != "" {
+				assert.Equal(t, tc.value, ojson.GetBytes(result, tc.path).String())
+			}
+			if strings.Contains(tc.body, "9007199254740993") {
+				assert.Contains(t, string(result), "9007199254740993")
+			}
+			again, err := NormalizeDeepSeekReplay(result, tc.claude)
+			require.NoError(t, err)
+			assert.Equal(t, string(result), string(again))
+		})
+	}
+}
 
 func TestMergeExplicitAndSuffix(t *testing.T) {
 	t.Parallel()

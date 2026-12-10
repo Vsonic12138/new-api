@@ -55,10 +55,20 @@ func PrepareResponsesRequest(c *gin.Context, info *relaycommon.RelayInfo, req *d
 		if err != nil {
 			return nil, nil, nil, types.NewError(err, types.ErrorCodeReadRequestBodyFailed, types.ErrOptionWithSkipRetry())
 		}
+		storage, compatibilityCloser, compatibilityErr := relaycommon.CompatibilityStorage(info, storage)
+		if compatibilityErr != nil {
+			return nil, nil, nil, compatibilityErr
+		}
 		if apiErr := requestplugin.PassThrough(c, info, storage); apiErr != nil {
+			if compatibilityCloser != nil {
+				_ = compatibilityCloser.Close()
+			}
 			return nil, nil, nil, apiErr
 		}
 		body := common.NewReplayableBodyReader(storage)
+		if compatibilityCloser != nil {
+			return adaptor, body, storage, nil
+		}
 		return adaptor, body, io.NopCloser(body), nil
 	}
 
@@ -90,6 +100,9 @@ func PrepareResponsesRequest(c *gin.Context, info *relaycommon.RelayInfo, req *d
 		if err != nil {
 			return nil, nil, nil, newConvertRequestFailedError(c, info, err)
 		}
+	}
+	if jsonData, apiErr = relaycommon.ApplyRequestCompatibility(info, jsonData); apiErr != nil {
+		return nil, nil, nil, apiErr
 	}
 	// egress reads the body as it is sent, after the channel finalized it.
 	if apiErr = requestplugin.Egress(c, info, jsonData); apiErr != nil {

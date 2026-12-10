@@ -99,3 +99,19 @@ channel.upstream_update_failed_channels: "失敗管道 ID（顯示 {{.Shown}}/{{
 channel.upstream_update_more_omitted: "（其餘 {{.Count}} 個已省略）"
 
 channel.notify_scheduled_subject: "渠道「{{.Name}}」(#{{.Id}}) 外掛通知"
+
+relay_history_incompatible: "目前對話暫時無法繼續，請重新發起對話，或提供請求編號聯絡支援。"
+
+relay_context_length_exceeded: "輸入內容過長，請縮短對話歷史後重試。"
+
+relay_content_rejected: "請求未通過模型安全策略檢查。"
+
+relay_request_rejected: "模型無法處理目前請求，請檢查模型與請求參數，或聯絡支援。"
+
+relay_service_unavailable: "目前模型服務暫時無法使用，請稍後重試或聯絡支援。"
+
+relay_capacity_unavailable: "目前模型服務忙碌，請稍後重試。"
+
+relay_timeout: "模型回應逾時，請稍後重試。"
+
+relay_service_error: "模型服務暫時異常，請稍後重試或聯絡支援。"

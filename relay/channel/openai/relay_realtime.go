@@ -242,8 +242,8 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 					if realtimeEvent.Response != nil {
 						responseUsage = realtimeEvent.Response.Usage
 					}
-					plugins.ServerEvent(realtimeEvent.Type, message, responseUsage, quota)
-				} else if err = writeClient(message); err != nil {
+					plugins.ServerEvent(realtimeEvent.Type, service.SanitizeRelayErrorPayload(c, message, false), responseUsage, quota)
+				} else if err = writeClient(service.SanitizeRelayErrorPayload(c, message, false)); err != nil {
 					errChan <- fmt.Errorf("error writing to client: %v", err)
 					return
 				}

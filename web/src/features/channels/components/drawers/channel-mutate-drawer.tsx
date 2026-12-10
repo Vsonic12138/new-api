@@ -353,6 +353,7 @@ const SENSITIVE_FORM_FIELDS = [
   'allow_speed',
   'claude_beta_query',
   'ollama_openai_chat',
+  'deepseek_reasoning_replay',
   'disable_task_polling_sleep',
   'upstream_model_update_check_enabled',
   'upstream_model_update_auto_sync_enabled',
@@ -2071,6 +2072,32 @@ export function ChannelMutateDrawer({
             <Switch
               disabled={sensitiveLocked}
               checked={field.value}
+              onCheckedChange={field.onChange}
+            />
+          </FormControl>
+        </FormItem>
+      )}
+    />
+  )
+
+  const deepseekReplayFields = (currentType === 1 || currentType === 43) && (
+    <FormField
+      control={form.control}
+      name='deepseek_reasoning_replay'
+      render={({ field }) => (
+        <FormItem className='flex items-center justify-between px-4 py-3'>
+          <div className='space-y-0.5'>
+            <FormLabel>{t('DeepSeek tool history compatibility')}</FormLabel>
+            <FormDescription>
+              {t(
+                'Fill missing reasoning placeholders in DeepSeek thinking tool history. Existing reasoning and explicit thinking-off settings are preserved.'
+              )}
+            </FormDescription>
+          </div>
+          <FormControl>
+            <Switch
+              disabled={sensitiveLocked}
+              checked={field.value === true}
               onCheckedChange={field.onChange}
             />
           </FormControl>
@@ -5047,6 +5074,7 @@ export function ChannelMutateDrawer({
                 {formatFields}
                 {ollamaOpenAIChatFields}
                 {thinkingFields}
+                {deepseekReplayFields}
                 {passthroughFields}
                 {systemPromptFields}
                 {systemPromptOverrideFields}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/QuantumNous/new-api/i18n"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +26,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 // The next upstream read stays blocked until the scanner closes its body.
@@ -103,6 +105,7 @@ func (w *responsesLifecycleWriter) FlushError() error {
 }
 
 func TestOaiResponsesStreamHandlerCompletionLifecycle(t *testing.T) {
+	require.NoError(t, i18n.Init())
 	oldMode, oldTimeout := gin.Mode(), constant.StreamingTimeout
 	gin.SetMode(gin.TestMode)
 	constant.StreamingTimeout = 1
@@ -202,7 +205,14 @@ func TestOaiResponsesStreamHandlerCompletionLifecycle(t *testing.T) {
 				require.Contains(t, info.ResponsesUsageInfo.BuiltInTools, dto.BuildInToolImageGeneration)
 				assert.Equal(t, 1, info.ResponsesUsageInfo.BuiltInTools[dto.BuildInToolImageGeneration].CallCount)
 			}
-			if tc.failWrite == 0 {
+			if tc.failWrite == 0 && tc.responseStatus == "failed" {
+				assert.Contains(t, writer.Body.String(), "event: response.done\n")
+				frame := strings.TrimSuffix(strings.SplitN(writer.Body.String(), "data: ", 2)[1], "\n\n")
+				assert.Equal(t, "failed", gjson.Get(frame, "response.status").Str)
+				assert.Equal(t, "relay_service_error", gjson.Get(frame, "response.error.code").Str)
+				assert.Equal(t, int64(12), gjson.Get(frame, "response.usage.total_tokens").Int())
+				assert.Equal(t, "image-data", gjson.Get(frame, "response.output.0.result").Str)
+			} else if tc.failWrite == 0 {
 				assert.Contains(t, writer.Body.String(), payload+"\n\n")
 			} else {
 				assert.ErrorIs(t, info.StreamStatus.EndError, writer.writeErr)

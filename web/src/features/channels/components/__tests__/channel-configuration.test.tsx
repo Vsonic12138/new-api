@@ -3786,3 +3786,57 @@ test.each([true, false])(
     }
   }
 )
+
+test.each([1, 43])(
+  'provider %s saves and restores the opt-in DeepSeek tool history compatibility',
+  async (type) => {
+    editingChannel = {
+      ...editingChannel,
+      type,
+      settings: '{"deepseek_reasoning_replay":true}',
+    }
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const user = userEvent.setup()
+    render(<ConfigurationHarness currentRow={editingChannel} />)
+    await screen.findByDisplayValue('Existing channel')
+    const requestTab = screen.getByRole('tab', { name: /Request & Response/ })
+    expect(requestTab).toHaveAccessibleName(/Configured/)
+    await user.click(requestTab)
+    const toggle = screen.getByRole('switch', {
+      name: 'DeepSeek tool history compatibility',
+    })
+    expect(toggle).toBeChecked()
+    await user.click(toggle)
+    expect(toggle).not.toBeChecked()
+    expect(requestTab).not.toHaveAccessibleName(/Configured/)
+    await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+    await waitFor(() => expect(put).toHaveBeenCalled())
+    const payload = put.mock.calls[0]?.[1] as { settings: string }
+    expect(JSON.parse(payload.settings)).not.toHaveProperty(
+      'deepseek_reasoning_replay'
+    )
+  }
+)
+
+test('DeepSeek tool history compatibility is disabled by default and saving opt-in enables it', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  await user.click(screen.getByRole('tab', { name: /Request & Response/ }))
+  const toggle = screen.getByRole('switch', {
+    name: 'DeepSeek tool history compatibility',
+  })
+  expect(toggle).not.toBeChecked()
+  await user.click(toggle)
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  const payload = put.mock.calls[0]?.[1] as { settings: string }
+  expect(JSON.parse(payload.settings)).toMatchObject({
+    deepseek_reasoning_replay: true,
+  })
+})

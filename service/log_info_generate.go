@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/base64"
+	"errors"
 	"slices"
 	"strings"
 
@@ -85,6 +86,12 @@ func AppendRelayLogAdminInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 		if len(relayInfo.RequestPluginSteps) > 0 {
 			other.SetAdmin("request_plugins", relayInfo.RequestPluginSteps)
 		}
+		if len(relayInfo.RequestCompatibility) > 0 {
+			other.SetAdmin("request_compatibility", relayInfo.RequestCompatibility)
+		}
+	}
+	if diagnostic, exists := ctx.Get("relay_upstream_error"); exists {
+		other.SetAdmin("upstream_error", diagnostic)
 	}
 	if common.GetContextKeyBool(ctx, constant.ContextKeyChannelIsMultiKey) {
 		other.SetAdmin("is_multi_key", true)
@@ -133,7 +140,7 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 	appendBillingInfo(relayInfo, other)
 	appendParamOverrideInfo(relayInfo, other)
 	appendRequestPluginRecord(relayInfo, other)
-	appendStreamStatus(relayInfo, other)
+	appendStreamStatus(ctx, relayInfo, other)
 	return other
 }
 
@@ -167,7 +174,7 @@ func appendRequestPluginRecord(relayInfo *relaycommon.RelayInfo, other *model.Lo
 	other.SetPublic("request_plugins", relaycommon.CapRequestPluginRecord(slices.Clone(relayInfo.RequestPluginRecord)))
 }
 
-func appendStreamStatus(relayInfo *relaycommon.RelayInfo, other *model.LogOther) {
+func appendStreamStatus(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, other *model.LogOther) {
 	if relayInfo == nil || other == nil || !relayInfo.IsStream || relayInfo.StreamStatus == nil {
 		return
 	}
@@ -184,15 +191,22 @@ func appendStreamStatus(relayInfo *relaycommon.RelayInfo, other *model.LogOther)
 		streamInfo["response_status"] = outcome
 	}
 	if ss.EndError != nil {
-		streamInfo["end_error"] = ss.EndError.Error()
+		apiErr := types.NewError(ss.EndError, types.ErrorCodeBadResponse)
+		streamInfo["end_error"] = RelayErrorLogMessage(apiErr)
+		recordRelayPayloadDiagnostic(ctx, apiErr)
 	}
 	if ss.ErrorCount > 0 {
 		streamInfo["error_count"] = ss.ErrorCount
 		messages := make([]string, 0, len(ss.Errors))
 		for _, e := range ss.Errors {
-			messages = append(messages, e.Message)
+			apiErr := types.NewError(errors.New(e.Message), types.ErrorCodeBadResponse)
+			messages = append(messages, RelayErrorLogMessage(apiErr))
+			recordRelayPayloadDiagnostic(ctx, apiErr)
 		}
 		streamInfo["errors"] = messages
+	}
+	if diagnostic, exists := ctx.Get("relay_upstream_error"); exists {
+		other.SetAdmin("upstream_error", diagnostic)
 	}
 	other.SetPublic("stream_status", streamInfo)
 }

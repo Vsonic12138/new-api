@@ -14,9 +14,11 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"github.com/tidwall/gjson"
 )
 
 // streamKeepAliveWriter 在业务写入前保活，写入开始时等待心跳退出。
@@ -220,13 +222,9 @@ func ClaudeData(c *gin.Context, resp dto.ClaudeResponse) error {
 
 	jsonData, err := common.Marshal(resp)
 	if err != nil {
-		common.SysError(common.LogText("error marshalling stream response: %s", err.Error()))
-	} else {
-		c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)})
-		c.Render(-1, common.CustomEvent{Data: "data: " + string(jsonData)})
+		return err
 	}
-	_ = FlushWriter(c)
-	return nil
+	return writeUpstreamNamedEvent(c, resp.Type, jsonData, true)
 }
 
 func ClaudeChunkData(c *gin.Context, resp dto.ClaudeResponse, data string) {
@@ -234,9 +232,7 @@ func ClaudeChunkData(c *gin.Context, resp dto.ClaudeResponse, data string) {
 		return
 	}
 
-	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)})
-	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("data: %s", data)})
-	_ = FlushWriter(c)
+	_ = writeUpstreamNamedEvent(c, resp.Type, []byte(data), true)
 }
 
 func ResponseChunkData(c *gin.Context, resp dto.ResponsesStreamResponse, data string) error {
@@ -244,7 +240,22 @@ func ResponseChunkData(c *gin.Context, resp dto.ResponsesStreamResponse, data st
 		return fmt.Errorf("request context done: %w", c.Request.Context().Err())
 	}
 
-	event := common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)}
+	return writeUpstreamNamedEvent(c, resp.Type, []byte(data), false)
+}
+
+func writeUpstreamNamedEvent(c *gin.Context, kind string, data []byte, claude bool) error {
+	public := service.SanitizeRelayErrorPayload(c, data, claude)
+	if string(public) != string(data) {
+		kind = gjson.GetBytes(public, "type").String()
+		if kind == "" {
+			kind = "error"
+		}
+	}
+	return writeNamedEvent(c, kind, public)
+}
+
+func writeNamedEvent(c *gin.Context, kind string, data []byte) error {
+	event := common.CustomEvent{Data: fmt.Sprintf("event: %s\n", kind)}
 	if err := event.Render(c.Writer); err != nil {
 		return err
 	}
@@ -256,6 +267,10 @@ func ResponseChunkData(c *gin.Context, resp dto.ResponsesStreamResponse, data st
 }
 
 func StringData(c *gin.Context, str string) error {
+	return writeStringData(c, string(service.SanitizeRelayErrorPayload(c, []byte(str), false)))
+}
+
+func writeStringData(c *gin.Context, str string) error {
 	if c == nil || c.Writer == nil {
 		return errors.New("context or writer is nil")
 	}
@@ -266,6 +281,29 @@ func StringData(c *gin.Context, str string) error {
 
 	c.Render(-1, common.CustomEvent{Data: "data: " + str})
 	return FlushWriter(c)
+}
+
+// writeRelayStreamError is the trusted gateway error path. Keep it separate from
+// upstream event sanitization so local validation and quota details survive.
+func writeRelayStreamError(c *gin.Context, format types.RelayFormat, apiErr *types.NewAPIError) error {
+	public := service.PublicRelayError(c, apiErr)
+	var payload any = map[string]any{"error": public.ToOpenAIError()}
+	if format == types.RelayFormatClaude {
+		payload = map[string]any{"type": "error", "error": public.ToClaudeError()}
+	} else if format == types.RelayFormatOpenAIResponses || format == types.RelayFormatOpenAIResponsesCompaction {
+		payload = map[string]any{"type": "error", "code": public.GetErrorCode(), "message": public.Error()}
+	}
+	encoded, err := common.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	if format == types.RelayFormatClaude || format == types.RelayFormatOpenAIResponses || format == types.RelayFormatOpenAIResponsesCompaction {
+		return writeNamedEvent(c, "error", encoded)
+	}
+	if err = writeStringData(c, string(encoded)); err != nil {
+		return err
+	}
+	return writeStringData(c, "[DONE]")
 }
 
 func PingData(c *gin.Context) error {
@@ -308,13 +346,7 @@ func StreamErrorData(c *gin.Context, format types.RelayFormat, apiError *types.N
 		common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, status)
 	}
 	status.MarkFailed(string(apiError.GetErrorCode()), string(apiError.GetErrorType()), apiError.StatusCode)
-	upstreamURLs := common.UpstreamAddresses(c)
-	if format == types.RelayFormatClaude {
-		_ = ClaudeData(c, dto.ClaudeResponse{Type: "error", Error: apiError.ToClaudeError(upstreamURLs...)})
-		return
-	}
-	_ = ObjectData(c, gin.H{"error": apiError.ToOpenAIError(upstreamURLs...)})
-	Done(c)
+	_ = writeRelayStreamError(c, format, apiError)
 }
 
 func WssString(c *gin.Context, ws *websocket.Conn, str string) error {

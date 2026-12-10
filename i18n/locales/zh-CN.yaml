@@ -99,3 +99,19 @@ channel.upstream_update_failed_channels: "失败渠道 ID（展示 {{.Shown}}/{{
 channel.upstream_update_more_omitted: "（其余 {{.Count}} 个已省略）"
 
 channel.notify_scheduled_subject: "渠道“{{.Name}}” (#{{.Id}}) 插件通知"
+
+relay_history_incompatible: "当前对话暂时无法继续，请重新发起对话，或提供请求编号联系支持。"
+
+relay_context_length_exceeded: "输入内容过长，请缩短对话历史后重试。"
+
+relay_content_rejected: "请求未通过模型安全策略检查。"
+
+relay_request_rejected: "模型无法处理当前请求，请检查模型和请求参数，或联系支持。"
+
+relay_service_unavailable: "当前模型服务暂不可用，请稍后重试或联系支持。"
+
+relay_capacity_unavailable: "当前模型服务繁忙，请稍后重试。"
+
+relay_timeout: "模型响应超时，请稍后重试。"
+
+relay_service_error: "模型服务暂时异常，请稍后重试或联系支持。"

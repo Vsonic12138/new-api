@@ -36,10 +36,46 @@ import (
 	"gorm.io/gorm"
 )
 
+// Error frames keep lifecycle, usage and client correlation while replacing
+// upstream diagnostics. Normal frames retain the original payload contract.
+func assertResponsesPublicFrame(t *testing.T, expected string, actual map[string]any) {
+	t.Helper()
+	var original map[string]any
+	require.NoError(t, common.UnmarshalJsonStr(expected, &original))
+	originalResponse, _ := original["response"].(map[string]any)
+	failed := original["type"] == "error" || original["type"] == "response.failed" || original["error"] != nil || originalResponse["status"] == "failed"
+	encoded, err := common.Marshal(actual)
+	require.NoError(t, err)
+	if !failed {
+		assert.JSONEq(t, expected, string(encoded))
+		return
+	}
+	assert.Equal(t, original["type"], actual["type"])
+	assert.NotContains(t, string(encoded), "sensitive upstream detail")
+	assert.NotContains(t, string(encoded), "unrelated failure")
+	assert.NotContains(t, string(encoded), "Internal server error")
+	assert.Contains(t, string(encoded), "relay_")
+	for _, key := range []string{"stream_id", "event_id", "response_id"} {
+		if value, exists := original[key]; exists {
+			assert.Equal(t, value, actual[key])
+		}
+	}
+	if originalResponse != nil {
+		response, ok := actual["response"].(map[string]any)
+		require.True(t, ok)
+		for _, key := range []string{"id", "status", "usage", "output"} {
+			if value, exists := originalResponse[key]; exists {
+				assert.Equal(t, value, response[key])
+			}
+		}
+	}
+}
+
 var responsesWSTestUserSequence atomic.Int64
 
 func setupResponsesWSRequestTest(t *testing.T) (*model.User, *model.Token) {
 	t.Helper()
+	require.NoError(t, i18n.Init())
 	previousDB := model.DB
 	previousLogDB := model.LOG_DB
 	previousType := common.MainDatabaseType()
@@ -807,12 +843,12 @@ func TestResponsesWebSocketCancelErrorDoesNotFinishActiveRequest(t *testing.T) {
 
 func TestResponsesWebSocketInitialUpstreamRejectionRefundsReservation(t *testing.T) {
 	for _, tc := range []struct {
-		name, upstream, wantType, wantMessage string
-		status                                int
+		name, upstream, wantCode, privateMessage string
+		status                                   int
 	}{
-		{name: "structured error", upstream: `{"type":"error","response_id":"rejected","status":400,"error":{"type":"invalid_request_error","code":"invalid_input","message":"Invalid input"}}`, status: http.StatusBadRequest, wantType: "invalid_request_error", wantMessage: "Invalid input"},
+		{name: "structured error", upstream: `{"type":"error","response_id":"rejected","status":400,"error":{"type":"invalid_request_error","code":"invalid_input","message":"Invalid input"}}`, status: http.StatusBadRequest, wantCode: "relay_request_rejected", privateMessage: "Invalid input"},
 		// A frame without an error object is still reported as a request error.
-		{name: "bare error", upstream: `{"type":"error","status":500,"message":"upstream rejected"}`, status: http.StatusInternalServerError, wantType: "invalid_request_error", wantMessage: "upstream rejected"},
+		{name: "bare error", upstream: `{"type":"error","status":500,"message":"upstream rejected"}`, status: http.StatusBadGateway, wantCode: "relay_service_error", privateMessage: "upstream rejected"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			preConsumed := make(chan int, 1)
@@ -849,8 +885,10 @@ func TestResponsesWebSocketInitialUpstreamRejectionRefundsReservation(t *testing
 			assert.Equal(t, "error", rejection["type"])
 			assert.Equal(t, float64(tc.status), rejection["status"])
 			rejectionError, _ := rejection["error"].(map[string]any)
-			assert.Equal(t, tc.wantType, rejectionError["type"])
-			assert.Equal(t, tc.wantMessage, rejectionError["message"])
+			assert.Equal(t, "new_api_error", rejectionError["type"])
+			assert.Equal(t, tc.wantCode, rejectionError["code"])
+			assert.NotContains(t, rejectionError["message"], tc.privateMessage)
+			assert.Contains(t, rejectionError["message"], "responses-ws-billing")
 			assert.Equal(t, 2000, <-preConsumed, "the rejected request reserved quota before contacting upstream")
 			deadline := time.NewTimer(3 * time.Second)
 			defer deadline.Stop()
@@ -941,13 +979,25 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 					require.NoError(t, err)
 					require.NoError(t, response.Body.Close())
 					assert.Equal(t, http.StatusOK, response.StatusCode)
-					assert.Contains(t, string(body), terminal)
+					var terminalEvent map[string]any
+					require.NoError(t, common.UnmarshalJsonStr(terminal, &terminalEvent))
+					found := false
+					for line := range strings.SplitSeq(string(body), "\n") {
+						data, ok := strings.CutPrefix(line, "data: ")
+						if !ok {
+							continue
+						}
+						var event map[string]any
+						if common.UnmarshalJsonStr(data, &event) == nil && event["type"] == terminalEvent["type"] {
+							assertResponsesPublicFrame(t, terminal, event)
+							found = true
+						}
+					}
+					assert.True(t, found, "the original terminal event must still be delivered")
 				} else {
 					require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","stream_id":"planner","model":"ws-billing","input":"hi","max_output_tokens":1}`)))
 					for _, expected := range events {
-						actual, err := common.Marshal(readResponsesWSTestEvent(t, fixture.client))
-						require.NoError(t, err)
-						assert.JSONEq(t, expected, string(actual), "upstream frames must be delivered once and unchanged")
+						assertResponsesPublicFrame(t, expected, readResponsesWSTestEvent(t, fixture.client))
 					}
 				}
 				quotas := []int{1000}
@@ -982,7 +1032,10 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 						assert.Equal(t, "completed", stream["response_status"])
 					}
 				}
-				assert.NotContains(t, logs[0].Other, "sensitive upstream detail")
+				delete(other, "admin_info")
+				publicOther, err := common.Marshal(other)
+				require.NoError(t, err)
+				assert.NotContains(t, string(publicOther), "sensitive upstream detail")
 				expectedRequests := int64(len(quotas))
 				if tc.ignored {
 					expectedRequests--
@@ -1103,9 +1156,8 @@ func TestResponsesWebSocketAmbiguousControlErrorClosesAndSettlesOnce(t *testing.
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"hi"}`)))
 	assert.Equal(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.cancel","response_id":"active"}`)))
-	body, err := common.Marshal(readResponsesWSTestEvent(t, fixture.client))
-	require.NoError(t, err)
-	assert.JSONEq(t, terminal, string(body))
+	assertResponsesPublicFrame(t, terminal, readResponsesWSTestEvent(t, fixture.client))
+	var err error
 	_, _, err = fixture.client.ReadMessage()
 	// A dropped socket would read as a synthetic 1006; 1011 is the gateway's frame.
 	var closeErr *websocket.CloseError
@@ -1368,9 +1420,7 @@ func TestResponsesWebSocketForwardsErrorForOtherResponseWithoutEndingRequest(t *
 	})
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"hi"}`)))
 	assert.Equal(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
-	stray, err := common.Marshal(readResponsesWSTestEvent(t, fixture.client))
-	require.NoError(t, err)
-	assert.JSONEq(t, strayError, string(stray))
+	assertResponsesPublicFrame(t, strayError, readResponsesWSTestEvent(t, fixture.client))
 	assert.Equal(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
 	fixture.closeAndWait(t)
 	assertResponsesWSAccounting(t, fixture, []int{1000})

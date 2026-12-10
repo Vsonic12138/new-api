@@ -64,7 +64,11 @@ function makeLog(other: LogOtherData): UsageLog {
   }
 }
 
-function renderDetails(other: LogOtherData, promptTokens = 0): QueryClient {
+function renderDetails(
+  other: LogOtherData,
+  promptTokens = 0,
+  isAdmin = false
+): QueryClient {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -80,7 +84,7 @@ function renderDetails(other: LogOtherData, promptTokens = 0): QueryClient {
     <QueryClientProvider client={queryClient}>
       <DetailsDialog
         log={{ ...makeLog(other), prompt_tokens: promptTokens }}
-        isAdmin={false}
+        isAdmin={isAdmin}
         isRoot={false}
         open
         onOpenChange={() => undefined}
@@ -344,3 +348,37 @@ describe('usage facts billing details', () => {
     expect(screen.getByText('Total Cost')).toBeInTheDocument()
   })
 })
+
+test.each([false, true])(
+  'upstream diagnostics and compatibility are visible only to administrators: %s',
+  (isAdmin) => {
+    const queryClient = renderDetails(
+      {
+        admin_info: {
+          upstream_error: {
+            status: 400,
+            code: 'vendor_history',
+            message: 'diagnostic-only-message',
+          },
+          request_compatibility: ['deepseek_reasoning_replay'],
+        },
+      },
+      0,
+      isAdmin
+    )
+    if (isAdmin) {
+      expect(screen.getByText('diagnostic-only-message')).toBeVisible()
+      expect(
+        screen.getByText('DeepSeek tool history compatibility')
+      ).toBeVisible()
+    } else {
+      expect(
+        screen.queryByText('diagnostic-only-message')
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByText('DeepSeek tool history compatibility')
+      ).not.toBeInTheDocument()
+    }
+    queryClient.clear()
+  }
+)

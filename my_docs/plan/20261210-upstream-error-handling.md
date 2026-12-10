@@ -1,0 +1,109 @@
+# 上游错误兜底与请求兼容
+
+## 范围与决策
+
+2026-12-10 用户确认实施。目标是由中转统一解释上游失败，减少 DeepSeek 工具调用历史缺少 `reasoning_content` 导致的 400；本次不部署服务器。
+
+比较过两种实现：全部交给请求插件，或由宿主负责公开错误、渠道按需启用请求兼容。采用后者：插件无法覆盖所有输出出口，且 outbound 在渠道参数覆盖之前运行，egress 只读。
+
+## 分层
+
+- `service` 统一分类和生成公开错误；不改原始 `NewAPIError`，重试、渠道治理和结算继续读取原错误。
+- 普通 HTTP、SSE、Responses / Realtime WebSocket 共用公开错误生成；保留各协议的错误封装和终止语义。只解释明确的错误对象，不扫描或替换正常模型文本。
+- 用户日志存公开提示；原始状态、错误码和脱敏、限长的诊断放在 `admin_info`。流状态使用相同边界。
+- `relay` 在协议转换和参数覆盖之后应用渠道兼容；复用 DeepSeek 已有的 Responses 历史处理，OpenAI 类型的第三方 DeepSeek 也可明确启用。默认关闭。
+- `relaykit` 承载渠道配置契约与纯 JSON 历史转换，不依赖宿主配置或国际化；宿主负责本地化和动作记录。
+
+## 公开契约
+
+公开错误使用固定机器码、国际化文案及网关请求编号；从允许公开的字段重建，不复制上游 metadata、param、原始正文或调试字段。本地请求校验、账户额度错误保留其业务原因。上游凭据错误不能让用户误以为自己的令牌失效。
+
+| 上游情况 | 对外 HTTP 状态 |
+| --- | --- |
+| 对话历史不兼容、上下文过长、明确的请求拒绝 | 400 |
+| 凭据或余额、服务错误、无效响应 | 502 |
+| 限流或容量不足 | 503 |
+| 响应超时 | 504 |
+
+已发送响应后不能更改 HTTP 状态，以原协议错误事件结束，不重放请求。普通重试继续使用现有预算和固定渠道、严格会话约束。违规计费错误仍由原结算流程处理，不能因提示转换而改变其含义。
+
+## DeepSeek 兼容约束
+
+仅对启用兼容的渠道、DeepSeek 模型及思考模式生效。保留真实推理；只在工具调用或工具结果后的 assistant 历史缺失必要推理字段时补协议占位值。显式关闭思考时不补全；不删历史、不关闭思考、不伪造推理、不引入推理内容缓存。处理必须幂等，并记录不含对话内容的兼容动作。
+
+第一阶段只做发送前补全。错误触发的一次兼容重试留待观察恢复数据后另行评估，不在本次实现中增加。
+
+## 验收
+
+- 上游原文、metadata 和诊断标记不出现在公开 HTTP / SSE / WebSocket 错误及用户日志中；管理员仍能定位请求。
+- 正常正文和工具内容即使包含 `error` 字样也不受影响；流中失败保留终止状态与 usage，不能伪装为成功。
+- 本地校验与额度错误保留业务原因；公开映射不改变原错误或重试、结算输入。
+- 兼容关闭、显式非思考、真实推理、无工具历史、重复执行均正确；覆盖参数覆盖之后和透传路径。
+- 后端中英繁体文案完整；新增控制台文案覆盖七种语言。运行定向测试、受影响模块独立构建及前端检查。
+
+## 实施与验证记录
+
+### 已落地的功能
+
+- `service/relay_public_error.go`：固定分类目录、公开错误生成、协议错误净化、管理员脱敏限长诊断。保留正常模型文本、工具内容、usage 和协议关联字段；不复制供应商 metadata。即使上游伪造 `new_api_error` 或网关错误码，也不能携带任意公开文案。
+- 控制器及 `relay/helper/common.go` 接普通 HTTP 和 SSE；Responses、Realtime 的 WebSocket 在上游事件出口接入同一净化逻辑。本地校验、额度和请求插件拒绝走可信路径，原错误仍供渠道治理、重试和结算使用。
+- 用户日志改存固定英文 source，前端翻译；诊断只进 `admin_info.upstream_error`。诊断正文上限 2048 bytes、错误码上限 256 bytes；按现有规则脱敏，不保存整份上游响应。日志详情仅管理员可见诊断和兼容动作。
+- `relaykit/relayconvert/reasoning/deepseek_replay.go` 复用原 DeepSeek Responses 逻辑，补齐 Chat / Messages 工具历史占位；`relay/common/request_compatibility.go` 在参数覆盖后统一挂载。透传请求使用独立副本，重试仍读取原始请求。
+- 渠道抽屉复用已有表单和配置状态机制，在 OpenAI（1）、DeepSeek（43）渠道提供 **DeepSeek tool history compatibility**，配置键 `settings.deepseek_reasoning_replay`，默认关闭。只匹配最终请求模型名 `deepseek-` 前缀；不会恢复真实推理文本，也不能保证所有第三方供应商接受占位。
+- 缓存率纯计算放 `web/src/features/usage-logs/lib/cache-usage.ts`；桌面表格、移动卡片、详情共用 `log-cache-usage.tsx`。复用 Button、Tooltip、数字格式化及语言映射，不另造弹层或通用交互。OpenAI 使用含缓存的总输入；Anthropic 明确语义下加上缓存读写；TTL 分项不重复计数。无可靠输入、估算或旧记录无法确认语义时显示“未知”。该比例是缓存读取 token / 总输入 token，不是费用节省率，也不是整个会话的多次请求聚合。
+- 控制台七语言、API 错误中英繁体均补齐；公开提示包含网关请求编号。
+
+### 现场问题与操作
+
+`reasoning_content ... must be passed back` 表明思考模式下的工具历史缺少上游要求的推理字段。客户端省略了字段、协议转换丢失字段都可能产生同一报错；仅凭 request ID 和错误文本不能确定是哪一个客户端环节丢失。本次解决的是已知协议缺口，并统一无法恢复时的提示。
+
+管理员可在对应渠道的“请求与响应”打开上述兼容开关，先用工具调用和工具结果续写验证；出现供应商不兼容时关闭即可回退。无需数据库迁移，不增加重试次数。用户仍应优先让客户端保留服务返回的推理字段。
+
+### 分支整合
+
+核对的远端快照：
+
+| 分支 | 提交 | 定位与处理 |
+| --- | --- | --- |
+| `origin/custom-main` | `3a3e684b8` | 二开部署主线，线上巡检时对应的版本；本次候选基线。 |
+| `origin/official-main` | `7572c7598` | 官方镜像，相对二开有 10 个待纳入提交。 |
+| `origin/main` | `ffb4554ea` | 自动同步中转，保留当前职责，不承载本次二开功能。 |
+| `origin/feat/image-playground-authenticated-gateway` | `9f3a99607` | 已被 `custom-main` 包含，无需再合并。 |
+| 本地旧 `codex/merge-upstream-rc52` | `3a3e684b8` | 与二开主线相同，旧临时 worktree 已失效；暂未删除。 |
+| 本地 `codex/relay-error-integration` | 合并提交 `25ef53969` 后继续开发 | 基于 `custom-main` 合并官方，再纳入本次功能；尚未推送或部署。 |
+
+工作树：`/Users/vsonic12138/.codex/worktrees/relay-error-integration/new-api`。原 `main` 工作区的未提交内容保留作迁移备份，不应再次重复合入；另存 `/tmp/newapi-error-integration-backup/`。
+
+官方更新包括 Claude 输出后禁止换渠道重试、页脚 HTML 消毒、订阅最终结算封顶、未完成任务状态索引查询等。页脚冲突保留二开布局与署名，并复用官方 `HtmlContent variant='embedded'`。二开有 122 个非 merge 定制提交，不建议用官方分支覆盖二开。
+
+建议验证后将本候选纳入 `custom-main`，再按现有发布流程部署；不修改同步分支关系，也不在此轮删除远端分支。
+
+### 验证记录
+
+工具链：Go 1.26.10（临时目录）、Bun 1.4.4。以下命令在候选工作树执行。
+
+- `go test ./service ./relay/... ./controller`：相关后端包回归通过，包含公开错误、工具历史、流式生命周期、使用量、退款与结算断言。
+- `cd relaykit && GOWORK=off go test ./relayconvert/reasoning` 与 `GOWORK=off go build ./...`：通过。新增 Claude 字符串历史保留的回归先复现失败，再修正并通过。
+- 前端 `bun check -b`：1,563 文件 / 2 项目无类型错误。受影响 channels、usage-logs 及页脚测试：67 个测试文件、943 个用例通过。
+- 本次涉及 TS/TSX 文件定向 lint 与保留版权头的格式化检查通过。全量 `bun run lint` 存在其他文件的既有错误（例如 `src/lib/utils.ts`、`scripts/sync-i18n.mjs`），没有扩大本次范围修改。
+- 生产构建与全量 Go 检查：构建后记录；首次全量 Go 检查因尚未生成 `web/dist` 无法编译根包。广范围检查另外发现原有 `/image-workspace` 页面缺少插件路由保留命名空间，`TestReservedRouteNamespacesCoverConsolePages` 失败。`pkg/jsplugin` 与该页面在本次功能 diff 中均无改动。这是合并候选推进前需要解决的既有集成问题，未为使检查变绿而跳过测试。
+
+真实数据库矩阵均使用 `/tmp/newapi-db-matrix/` 下的隔离数据，不连接生产：
+
+| 引擎 | 实际版本 | 结算及任务查询验证 | 独立日志库下 HTTP/SSE/WS 回归 |
+| --- | --- | --- | --- |
+| SQLite | 3.50.4 | 通过 | 本地后端回归通过 |
+| MySQL | 8.4.13 | 通过 | 通过 |
+| PostgreSQL | 16.16 | 通过 | 通过 |
+
+结算及任务验证命令为 `go run /tmp/newapi-db-matrix/verify.go sqlite`（另两项参数为 `mysql`、`postgres`）。覆盖：最终差额封顶与耗尽持久化、退款零下限、预扣仍拒绝超额、无限计划 int64 边界、100% 进度但未终结任务、超时查询、重复 schema 启动和已有数据保留。本次合并无模型或迁移定义变更，不依赖最低数据库版本专有行为。
+
+独立日志库回归命令：设置隔离的 `TEST_RESPONSES_SQL_DSN` 和 `TEST_RESPONSES_LOG_SQL_DSN` 后，执行 `go test ./controller -run 'TestResponses(StreamOutcomesPreserveAccounting|WebSocketInitialUpstreamRejectionRefundsReservation)' -count=1`。覆盖请求拒绝退款、开始输出后失败的扣费、usage 缺失、实际 usage、SSE / WS 协议及后续请求可用性。结果日志在临时目录的 `*-relay-tests.log`。
+
+### 实际限制
+
+- 未推送、未改变线上开关、未部署，线上仍运行原二开版本。
+- 本轮统一标准 Chat / Messages / Responses / Realtime 的中转错误出口；原生异步任务插件、legacy Task 与 Midjourney 专有错误响应尚未纳入统一公开错误契约，不能声称所有接口均覆盖。
+- 历史日志无法可靠区分“没有缓存读取字段”和“真实零命中”，此时显示“未知”，不伪造 0%。
+- 已发送的 HTTP 状态不能改写；错误通过原协议终止事件表达。未增加故障触发兼容重试，也不承诺占位可代替真实推理历史。
+

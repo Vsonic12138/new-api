@@ -75,6 +75,7 @@ import { cn } from '@/lib/utils'
 
 import { AuditDetailFields } from '../../audit/components/audit-detail-fields'
 import type { UsageLog } from '../../data/schema'
+import { getLogCacheUsage } from '../../lib/cache-usage'
 import {
   parseLogOther,
   getParamOverrideActionLabel,
@@ -97,6 +98,7 @@ import {
   isTimingLogType,
 } from '../../lib/utils'
 import { USAGE_BILLING_PATH, type LogOtherData } from '../../types'
+import { CacheReadRate } from '../log-cache-usage'
 import { ResponseModelDetails } from '../model-badge'
 import { PluginAuthorLink } from '../plugin-author-link'
 import {
@@ -404,15 +406,17 @@ function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
 
   const promptTokens = log.prompt_tokens || 0
   const completionTokens = log.completion_tokens || 0
-  const cacheRead = other.cache_tokens || 0
-  const cacheWrite = other.cache_creation_tokens || 0
+  const cache = getLogCacheUsage(log, other)
+  const cacheRead = cache.readTokens
+  const cacheWrite = cache.writeTokens
   const cacheWrite5m = other.cache_creation_tokens_5m || 0
   const cacheWrite1h = other.cache_creation_tokens_1h || 0
   const cacheWrite12h = other.cache_creation_tokens_12h || 0
   // cache_creation_tokens counts OpenAI 30-minute and 12-hour writes together.
   const cacheWrite30m =
     cacheWrite12h > 0 ? Math.max(cacheWrite - cacheWrite12h, 0) : 0
-  const hasTokens = promptTokens > 0 || completionTokens > 0
+  const hasTokens =
+    promptTokens > 0 || completionTokens > 0 || cacheRead > 0 || cacheWrite > 0
 
   if (!hasTokens) return null
 
@@ -498,6 +502,11 @@ function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
       {rows.map((row) => (
         <DetailRow key={row.label} label={row.label} value={row.value} mono />
       ))}
+      <DetailRow
+        label={t('Cache read rate')}
+        value={<CacheReadRate usage={cache} />}
+        mono
+      />
       {other.billing_tokens && (
         <div
           role='group'
@@ -1227,6 +1236,39 @@ export function DetailsDialog(props: DetailsDialogProps) {
             </DetailSection>
           )}
 
+        {props.isAdmin && other?.admin_info?.upstream_error && (
+          <DetailSection label={t('Upstream diagnostics')}>
+            <DetailRow
+              label={t('Status Code')}
+              value={String(other.admin_info.upstream_error.status)}
+              mono
+            />
+            <DetailRow
+              label={t('Error Code')}
+              value={other.admin_info.upstream_error.code}
+              mono
+            />
+            <DetailRow
+              label={t('Error Message')}
+              value={other.admin_info.upstream_error.message}
+            />
+          </DetailSection>
+        )}
+        {props.isAdmin &&
+          (other?.admin_info?.request_compatibility?.length ?? 0) > 0 && (
+            <DetailSection label={t('Request compatibility')}>
+              <p className='text-xs'>
+                {other?.admin_info?.request_compatibility
+                  ?.map((action) =>
+                    action === 'deepseek_reasoning_replay'
+                      ? t('DeepSeek tool history compatibility')
+                      : action
+                  )
+                  .join(', ')}
+              </p>
+            </DetailSection>
+          )}
+
         {/* Token breakdown (for consume/error types with token data) */}
         {isDisplayableType(props.log.type) && other && (
           <TokenBreakdown log={props.log} other={other} />
@@ -1316,13 +1358,15 @@ export function DetailsDialog(props: DetailsDialogProps) {
             {other.stream_status.end_error && (
               <DetailRow
                 label={t('End Error')}
-                value={other.stream_status.end_error}
+                value={t(other.stream_status.end_error)}
               />
             )}
             {Array.isArray(other.stream_status.errors) &&
               other.stream_status.errors.length > 0 && (
                 <pre className='bg-background/60 mt-1 max-h-32 overflow-y-auto rounded border p-2 font-mono text-[11px] leading-relaxed wrap-break-word whitespace-pre-wrap'>
-                  {other.stream_status.errors.join('\n')}
+                  {other.stream_status.errors
+                    .map((message) => t(message))
+                    .join('\n')}
                 </pre>
               )}
           </DetailSection>
