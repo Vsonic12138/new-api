@@ -16,7 +16,18 @@
 
 ## 公开契约
 
-公开错误使用固定机器码、国际化文案及网关请求编号；从允许公开的字段重建，不复制上游 metadata、param、原始正文或调试字段。本地请求校验、账户额度错误保留其业务原因。上游凭据错误不能让用户误以为自己的令牌失效。
+公开错误保留网关自身的分类码供日志和流状态使用，但对外输出协议标准的 `type` / `code`，文案使用国际化固定文案、脱敏后的上游原文或两者组合，并附网关请求编号；从允许公开的字段重建，不复制上游 metadata、param、原始正文或调试字段。本地请求校验、账户额度错误保留其业务原因。上游凭据错误不能让用户误以为自己的令牌失效。
+
+| 类别 | HTTP | OpenAI 格式 type / code | Claude 格式 error.type |
+| --- | --- | --- | --- |
+| relay_history_incompatible | 400 | invalid_request_error / relay_history_incompatible | invalid_request_error |
+| relay_context_length_exceeded | 400 | invalid_request_error / context_length_exceeded | invalid_request_error |
+| relay_content_rejected | 400 | invalid_request_error / content_policy_violation | invalid_request_error |
+| relay_request_rejected | 400 | invalid_request_error / 安全的上游 code，否则 invalid_request_error | invalid_request_error |
+| relay_service_unavailable | 502 | server_error / relay_service_unavailable | api_error |
+| relay_capacity_unavailable | 503 | server_error / relay_capacity_unavailable | overloaded_error |
+| relay_timeout | 504 | server_error / relay_timeout | api_error |
+| relay_service_error | 502 | server_error / relay_service_error | api_error |
 
 | 上游情况 | 对外 HTTP 状态 |
 | --- | --- |
@@ -25,11 +36,13 @@
 | 限流或容量不足 | 503 |
 | 响应超时 | 504 |
 
+上下文过长与请求拒绝公开脱敏、按 UTF-8 边界截断到 1024 字节的上游原文，再附请求编号；上游原文为空时退回固定文案。Claude 格式的上下文过长会在文案前补 `prompt is too long: `，便于 Claude Code 识别。其余类别固定使用本地化文案：历史不兼容、内容违规、凭据或余额、限流、超时与 5xx 都不暴露上游原文，因为违规与 CSAM 标记可能出现在上游错误里。参数错误的上游 code 只有在匹配 `^[a-zA-Z0-9_.-]{1,64}$` 时才保留，否则使用 `invalid_request_error`。防伪造规则不变：上游返回网关自有的 `relay_*` code 时按固定文案输出，不透传其 message。
+
 已发送响应后不能更改 HTTP 状态，以原协议错误事件结束，不重放请求。普通重试继续使用现有预算和固定渠道、严格会话约束。违规计费错误仍由原结算流程处理，不能因提示转换而改变其含义。
 
 ## DeepSeek 兼容约束
 
-仅对启用兼容的渠道、DeepSeek 模型及思考模式生效。保留真实推理；只在工具调用或工具结果后的 assistant 历史缺失必要推理字段时补协议占位值。显式关闭思考时不补全；不删历史、不关闭思考、不伪造推理、不引入推理内容缓存。处理必须幂等，并记录不含对话内容的兼容动作。
+仅对启用兼容的渠道、DeepSeek 模型及思考模式生效。渠道开关本身是显式 opt-in，模型名（小写）包含 `deepseek` 即匹配，因此 `deepseek-ai/DeepSeek-V3.2`、`deepseek/deepseek-v3.2`、`Pro/deepseek-ai/...` 等第三方命名同样生效。保留真实推理；只在工具调用或工具结果后的 assistant 历史缺失必要推理字段时补协议占位值。显式关闭思考时不补全；不删历史、不关闭思考、不伪造推理、不引入推理内容缓存。处理必须幂等，并记录不含对话内容的兼容动作。
 
 第一阶段只做发送前补全。错误触发的一次兼容重试留待观察恢复数据后另行评估，不在本次实现中增加。
 
@@ -45,12 +58,12 @@
 
 ### 已落地的功能
 
-- `service/relay_public_error.go`：固定分类目录、公开错误生成、协议错误净化、管理员脱敏限长诊断。保留正常模型文本、工具内容、usage 和协议关联字段；不复制供应商 metadata。即使上游伪造 `new_api_error` 或网关错误码，也不能携带任意公开文案。
+- `service/relay_public_error.go`：固定分类目录、公开错误生成、协议错误净化、管理员脱敏限长诊断。公开对象与原始错误分离：日志与流状态继续使用网关分类码，客户端收到协议标准的 type/code（见“公开契约”）。上下文过长与请求拒绝透传脱敏、截断后的上游原文，其余类别固定文案。保留正常模型文本、工具内容、usage 和协议关联字段；不复制供应商 metadata、param。即使上游伪造 `new_api_error` 或网关错误码，也不能携带任意公开文案或 message。Claude 格式显式构造 `types.ClaudeError{Type, Message}`，不再把 OpenAI code 塞进 `error.type`。
 - 控制器及 `relay/helper/common.go` 接普通 HTTP 和 SSE；Responses、Realtime 的 WebSocket 在上游事件出口接入同一净化逻辑。本地校验、额度和请求插件拒绝走可信路径，原错误仍供渠道治理、重试和结算使用。
 - 用户日志改存固定英文 source，前端翻译；诊断只进 `admin_info.upstream_error`。诊断正文上限 2048 bytes、错误码上限 256 bytes；按现有规则脱敏，不保存整份上游响应。日志详情仅管理员可见诊断和兼容动作。
 - `relaykit/relayconvert/reasoning/deepseek_replay.go` 复用原 DeepSeek Responses 逻辑，补齐 Chat / Messages 工具历史占位；`relay/common/request_compatibility.go` 在参数覆盖后统一挂载。透传请求使用独立副本，重试仍读取原始请求。
-- 渠道抽屉复用已有表单和配置状态机制，在 OpenAI（1）、DeepSeek（43）渠道提供 **DeepSeek tool history compatibility**，配置键 `settings.deepseek_reasoning_replay`，默认关闭。只匹配最终请求模型名 `deepseek-` 前缀；不会恢复真实推理文本，也不能保证所有第三方供应商接受占位。
-- 缓存率纯计算放 `web/src/features/usage-logs/lib/cache-usage.ts`；桌面表格、移动卡片、详情共用 `log-cache-usage.tsx`。复用 Button、Tooltip、数字格式化及语言映射，不另造弹层或通用交互。OpenAI 使用含缓存的总输入；Anthropic 明确语义下加上缓存读写；TTL 分项不重复计数。无可靠输入、估算或旧记录无法确认语义时显示“未知”。该比例是缓存读取 token / 总输入 token，不是费用节省率，也不是整个会话的多次请求聚合。
+- 渠道抽屉复用已有表单和配置状态机制，在 OpenAI（1）、DeepSeek（43）渠道提供 **DeepSeek tool history compatibility**，配置键 `settings.deepseek_reasoning_replay`，默认关闭。模型名（小写）包含 `deepseek` 即匹配，覆盖第三方命名；不会恢复真实推理文本，也不能保证所有第三方供应商接受占位。
+- 缓存率纯计算放 `web/src/features/usage-logs/lib/cache-usage.ts`；桌面表格、移动卡片、详情共用 `log-cache-usage.tsx`。复用 Button、Tooltip、数字格式化及语言映射，不另造弹层或通用交互。OpenAI 使用含缓存的总输入；Anthropic 明确语义下加上缓存读写；TTL 分项不重复计数。无可靠输入、估算或旧记录无法确认语义时详情弹窗显示“未知”；紧凑视图（表格与移动卡片）在没有缓存读取 token 时不显示读取率，没有读写时整段不渲染，避免每行重复“未知”。该比例是缓存读取 token / 总输入 token，不是费用节省率，也不是整个会话的多次请求聚合。
 - 控制台七语言、API 错误中英繁体均补齐；公开提示包含网关请求编号。
 
 ### 现场问题与操作
@@ -120,3 +133,10 @@
 - 执行 `TMPDIR=/tmp ./scripts/deploy-remote.sh`，PATH 包含本轮验证使用的 Go 1.26.10 和 Bun 1.4.4。正式脚本 SSH 预检重试 5 次后以非零退出；错误为 `Connection timed out during banner exchange` 或连接被关闭，尚未进入密钥认证。额外诊断确认 TCP 连接可建立，但没有收到 SSH 服务 banner，不能将其判断为密钥错误。
 - 未执行上传、二进制替换、容器重启或回滚。公网 `/api/status` 返回 `success: true`，现有前端主资源为 `index.316138ac15.js`，待发布构建为 `index.aba04e9450.js`。两者不同，未将“源码已推送”当作“服务器已部署”。
 - 后续需恢复服务器 `23.94.237.253:8443` 的 SSH 握手，再从干净的 `custom-main` 重新运行正式部署脚本，完成备份、替换、健康检查和公网资源指纹核验。此前的部署授权已明确，无需重复确认。
+
+### 2026-12-11 复核调整
+
+- 公开错误恢复协议标准 type/code：OpenAI 格式使用 `invalid_request_error` / `server_error` 与标准 code（`context_length_exceeded`、`content_policy_violation` 等），Claude 格式显式构造 `types.ClaudeError`，容量不足输出 `overloaded_error`、其余输出 `api_error`。原因是旧实现把所有上游错误改写成 `new_api_error` / `relay_*`，Codex 无法按 `context_length_exceeded` 识别上下文超长而反复重试，Claude Code 也无法按 `prompt is too long` 与 Anthropic 标准 type 判断。Claude 格式的上下文超长文案缺少该短语时补前缀。
+- 400 类错误（上下文过长、请求拒绝）透传脱敏、限长到 1024 字节的上游原文并附请求编号，参数错误不再只显示笼统提示；历史上的固定文案覆盖不足时用上游原文更能定位参数。其余类别继续固定文案，避免违规或 CSAM 标记、凭据与容量信息外泄；防伪造规则不变。
+- DeepSeek 兼容的模型匹配从 `deepseek-` 前缀放宽为模型名包含 `deepseek`，因为渠道开关已是显式 opt-in，第三方命名（`deepseek-ai/...`、`deepseek/...`、`Pro/deepseek-ai/...`）此前会让开关静默失效。
+- 日志列表隐藏未知缓存读取率：紧凑视图没有缓存读取 token 时不显示读取率、没有读写时整段不渲染，详情弹窗保留“未知”及说明；计算逻辑不变。
