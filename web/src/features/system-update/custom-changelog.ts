@@ -44,6 +44,14 @@ export const CUSTOM_CHANGELOG_DATA: CustomReleaseGroup[] = [
     items: [
       {
         tag: 'fix',
+        titleEn: '[deploy] 兼容跨平台部署并保持更新日志生成格式',
+        titleZh: '[deploy] 兼容跨平台部署并保持更新日志生成格式',
+        descEn: 'Commit: 799521f96 (2026-12-11)',
+        descZh: '提交: 799521f96 · 2026-12-11',
+        commitHash: '799521f96',
+      },
+      {
+        tag: 'fix',
         titleEn: '[relay] 将图片工作台纳入插件路由保留范围',
         titleZh: '[relay] 将图片工作台纳入插件路由保留范围',
         descEn: 'Commit: 7183a13b0 (2026-12-10)',
@@ -273,14 +281,6 @@ export const CUSTOM_CHANGELOG_DATA: CustomReleaseGroup[] = [
         descEn: 'Commit: d3914afcf (2026-10-19)',
         descZh: '提交: d3914afcf · 2026-10-19',
         commitHash: 'd3914afcf',
-      },
-      {
-        tag: 'fix',
-        titleEn: '[theme] 对齐二开默认主题取值并修正主题偏好测试断言',
-        titleZh: '[theme] 对齐二开默认主题取值并修正主题偏好测试断言',
-        descEn: 'Commit: bdb71652b (2026-10-17)',
-        descZh: '提交: bdb71652b · 2026-10-17',
-        commitHash: 'bdb71652b',
       },
     ],
   },
