@@ -46,6 +46,7 @@ func TestPublicRelayErrorKeepsPrivateFactsAndUsesProtocolCodes(t *testing.T) {
 		wantClaudeType   string
 		wantMessage      string
 		wantClaudeText   string
+		wantAbsent       string
 		forwardsUpstream bool
 		wantOriginalCode types.ErrorCode
 	}{
@@ -182,6 +183,62 @@ func TestPublicRelayErrorKeepsPrivateFactsAndUsesProtocolCodes(t *testing.T) {
 			wantMessage:    "The model could not process this request", wantClaudeText: "The model could not process this request",
 			wantOriginalCode: "relay_request_rejected",
 		},
+		{
+			name: "Gemini credential error on a 400",
+			build: func() *types.NewAPIError {
+				return types.WithOpenAIError(types.OpenAIError{
+					Message: "API key not valid. Please pass a valid API key.",
+					Type:    "invalid_request_error", Code: "INVALID_ARGUMENT",
+				}, 400)
+			},
+			wantStatus: 502, wantCode: relayServiceUnavailable,
+			wantOpenAIType: "server_error", wantOpenAICode: "relay_service_unavailable",
+			wantClaudeType: "api_error",
+			wantMessage:    "The model service is currently unavailable", wantClaudeText: "The model service is currently unavailable",
+			wantAbsent: "API key", wantOriginalCode: "INVALID_ARGUMENT",
+		},
+		{
+			name: "DashScope arrearage on a 400",
+			build: func() *types.NewAPIError {
+				return types.WithOpenAIError(types.OpenAIError{
+					Message: "Access denied, please make sure your account is in good standing.",
+					Type:    "invalid_request_error", Code: "Arrearage",
+				}, 400)
+			},
+			wantStatus: 502, wantCode: relayServiceUnavailable,
+			wantOpenAIType: "server_error", wantOpenAICode: "relay_service_unavailable",
+			wantClaudeType: "api_error",
+			wantMessage:    "The model service is currently unavailable", wantClaudeText: "The model service is currently unavailable",
+			wantAbsent: "account", wantOriginalCode: "Arrearage",
+		},
+		{
+			name: "vendor code alone marks a credential failure",
+			build: func() *types.NewAPIError {
+				return types.WithOpenAIError(types.OpenAIError{
+					Message: "Access denied", Type: "vendor_error", Code: "Arrearage",
+				}, 400)
+			},
+			wantStatus: 502, wantCode: relayServiceUnavailable,
+			wantOpenAIType: "server_error", wantOpenAICode: "relay_service_unavailable",
+			wantClaudeType: "api_error",
+			wantMessage:    "The model service is currently unavailable", wantClaudeText: "The model service is currently unavailable",
+			wantAbsent: "Access denied", wantOriginalCode: "Arrearage",
+		},
+		{
+			name: "plain parameter error keeps the upstream text",
+			build: func() *types.NewAPIError {
+				return types.WithOpenAIError(types.OpenAIError{
+					Message: "Invalid value for 'temperature': expected a number",
+					Type:    "invalid_request_error", Code: "invalid_request_error",
+				}, 400)
+			},
+			wantStatus: 400, wantCode: relayRequestRejected,
+			wantOpenAIType: "invalid_request_error", wantOpenAICode: "invalid_request_error",
+			wantClaudeType:   "invalid_request_error",
+			wantMessage:      "Invalid value for 'temperature': expected a number",
+			wantClaudeText:   "Invalid value for 'temperature': expected a number",
+			forwardsUpstream: true, wantOriginalCode: "invalid_request_error",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := relayErrorTestContext(t)
@@ -209,6 +266,10 @@ func TestPublicRelayErrorKeepsPrivateFactsAndUsesProtocolCodes(t *testing.T) {
 			} else {
 				assert.NotContains(t, openAI.Message, secret)
 				assert.NotContains(t, claude.Message, secret)
+			}
+			if tc.wantAbsent != "" {
+				assert.NotContains(t, openAI.Message, tc.wantAbsent)
+				assert.NotContains(t, claude.Message, tc.wantAbsent)
 			}
 
 			// The original error keeps its own facts for retries, channel

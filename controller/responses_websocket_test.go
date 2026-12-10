@@ -1060,10 +1060,15 @@ func TestResponsesHTTPHealthCountsFinalResult(t *testing.T) {
 		firstStatus, attempts int
 		success               bool
 		ignored               bool
+		// published overrides the status the client sees when the gateway
+		// re-renders the failure; zero keeps firstStatus.
+		published int
 	}{
-		{"business rejection", "context_length_exceeded", 400, 1, false, true},
-		{"credentials rejected as 400", "invalid_api_key", 400, 1, false, false},
-		{"retry succeeds", "server_error", 500, 2, true, false},
+		{"business rejection", "context_length_exceeded", 400, 1, false, true, 0},
+		// A vendor credential failure reported as 400 is a channel-side
+		// failure, so the client sees the fixed 502 instead of "invalid key".
+		{"credentials rejected as 400", "invalid_api_key", 400, 1, false, false, http.StatusBadGateway},
+		{"retry succeeds", "server_error", 500, 2, true, false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, func(*websocket.Conn, *http.Request) {})
@@ -1099,7 +1104,11 @@ func TestResponsesHTTPHealthCountsFinalResult(t *testing.T) {
 			fixture.closeAndWait(t)
 			assert.Equal(t, int64(tc.attempts), attempts.Load())
 			if !tc.success {
-				assert.Equal(t, tc.firstStatus, response.StatusCode)
+				wantStatus := tc.firstStatus
+				if tc.published != 0 {
+					wantStatus = tc.published
+				}
+				assert.Equal(t, wantStatus, response.StatusCode)
 			} else {
 				assert.Equal(t, http.StatusOK, response.StatusCode)
 			}

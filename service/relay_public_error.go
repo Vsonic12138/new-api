@@ -99,6 +99,30 @@ var relayFailures = map[types.ErrorCode]relayFailure{
 	},
 }
 
+// channelCredentialKeywords mark a client-status error that is really the
+// channel's own credential, permission or balance problem. Publishing such a
+// vendor 400 as a parameter error would tell the user their own token failed,
+// as with Gemini "API key not valid" or DashScope "Arrearage".
+var channelCredentialKeywords = []string{
+	"api key", "api_key", "apikey", "access key", "authenticat", "unauthorized",
+	"permission denied", "quota", "balance", "billing", "arrearage", "overdue",
+	"credit", "account", "suspended",
+	"余额", "欠费", "额度", "密钥", "鉴权", "认证",
+}
+
+// isChannelCredentialFailure reports whether the vendor text or code names the
+// channel's own credential, permission or balance problem. message is the
+// already lowercased error text.
+func isChannelCredentialFailure(message, upstreamCode string) bool {
+	text := message + " " + strings.ToLower(upstreamCode)
+	for _, keyword := range channelCredentialKeywords {
+		if strings.Contains(text, keyword) {
+			return true
+		}
+	}
+	return false
+}
+
 // classifyRelayFailure reports the public category and whether the upstream
 // error already carried a gateway-owned code. Such a code is re-rendered with
 // its fixed text: an upstream cannot bypass sanitization by sending a
@@ -126,6 +150,9 @@ func classifyRelayFailure(apiErr *types.NewAPIError) (relayFailure, bool) {
 		code == "overloaded_error" || code == "rate_limit_error" || code == "rate_limit_exceeded":
 		return relayFailures[relayCapacityUnavailable], false
 	case apiErr.StatusCode == 401 || apiErr.StatusCode == 402 || apiErr.StatusCode == 403 || types.IsChannelError(apiErr):
+		return relayFailures[relayServiceUnavailable], false
+	case isChannelCredentialFailure(message, upstreamErrorCode(apiErr)):
+		// Vendors report their own credential and balance problems as 400s.
 		return relayFailures[relayServiceUnavailable], false
 	case apiErr.StatusCode == 400 || apiErr.StatusCode == 413 || apiErr.StatusCode == 422 || code == "invalid_request_error":
 		return relayFailures[relayRequestRejected], false

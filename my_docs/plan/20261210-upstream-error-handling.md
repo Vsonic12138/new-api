@@ -138,5 +138,6 @@
 
 - 公开错误恢复协议标准 type/code：OpenAI 格式使用 `invalid_request_error` / `server_error` 与标准 code（`context_length_exceeded`、`content_policy_violation` 等），Claude 格式显式构造 `types.ClaudeError`，容量不足输出 `overloaded_error`、其余输出 `api_error`。原因是旧实现把所有上游错误改写成 `new_api_error` / `relay_*`，Codex 无法按 `context_length_exceeded` 识别上下文超长而反复重试，Claude Code 也无法按 `prompt is too long` 与 Anthropic 标准 type 判断。Claude 格式的上下文超长文案缺少该短语时补前缀。
 - 400 类错误（上下文过长、请求拒绝）透传脱敏、限长到 1024 字节的上游原文并附请求编号，参数错误不再只显示笼统提示；历史上的固定文案覆盖不足时用上游原文更能定位参数。其余类别继续固定文案，避免违规或 CSAM 标记、凭据与容量信息外泄；防伪造规则不变。
+- 400 类错误中的渠道凭据、权限与余额问题改归 `relay_service_unavailable`（固定文案、502、不透传）：Gemini `API key not valid`、DashScope `code=Arrearage` 这类上游 400 此前会被当作参数错误透传，用户会误以为自己的令牌失效；判定依据是上游 message 与 code 中的凭据、权限或余额关键词。
 - DeepSeek 兼容的模型匹配从 `deepseek-` 前缀放宽为模型名包含 `deepseek`，因为渠道开关已是显式 opt-in，第三方命名（`deepseek-ai/...`、`deepseek/...`、`Pro/deepseek-ai/...`）此前会让开关静默失效。
 - 日志列表隐藏未知缓存读取率：紧凑视图没有缓存读取 token 时不显示读取率、没有读写时整段不渲染，详情弹窗保留“未知”及说明；计算逻辑不变。
