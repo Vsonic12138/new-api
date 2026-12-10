@@ -122,6 +122,6 @@ func ResponsesWebSocket(c *gin.Context) {
 
 	if apiError := relay.ResponsesWebSocketHelper(c, ws, runner); apiError != nil {
 		logger.LogError(c, common.LogText("responses websocket relay error: %s", common.LocalLogPreview(apiError.Error())))
-		helper.WssError(c, ws, service.PublicRelayError(c, apiError).ToOpenAIError())
+		helper.WssError(c, ws, service.NewPublicRelayError(c, apiError).OpenAIError())
 	}
 }

@@ -202,7 +202,7 @@ func (s *responsesWSSession) runRequest(state *responsesWSCallState, message []b
 		// as a normal closure; shutdown itself takes neither lock.
 		outgoing := state.terminal
 		if apiErr != nil {
-			if body, err := buildResponsesWSErrorPayload(envelope.EventID, streamID, service.PublicRelayError(s.publicErrorContext(), apiErr), upstreamURLs...); err == nil {
+			if body, err := buildResponsesWSErrorPayload(envelope.EventID, streamID, service.NewPublicRelayError(s.publicErrorContext(), apiErr), upstreamURLs...); err == nil {
 				outgoing = &responsesWSMessage{kind: websocket.TextMessage, body: body}
 			}
 		}
@@ -424,8 +424,9 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 		if stopErr == nil {
 			return &incoming
 		}
-		openAIErr := service.PublicRelayError(c, stopErr).ToOpenAIError()
-		body, _ := common.Marshal(&responsesWSErrorEvent{Type: "error", Status: stopErr.StatusCode, EventID: create.EventID, StreamID: create.StreamID, ResponseID: responseID, Error: &openAIErr})
+		public := service.NewPublicRelayError(c, stopErr)
+		openAIErr := public.OpenAIError()
+		body, _ := common.Marshal(&responsesWSErrorEvent{Type: "error", Status: public.StatusCode, EventID: create.EventID, StreamID: create.StreamID, ResponseID: responseID, Error: &openAIErr})
 		return &responsesWSMessage{kind: websocket.TextMessage, body: body}
 	}
 	// finishSocket ends the reply check of a response that ended without
@@ -895,7 +896,7 @@ func (s *responsesWSSession) sendError(eventID, streamID string, apiErr *types.N
 	if apiErr == nil {
 		return
 	}
-	payload, err := buildResponsesWSErrorPayload(eventID, streamID, service.PublicRelayError(s.publicErrorContext(), apiErr))
+	payload, err := buildResponsesWSErrorPayload(eventID, streamID, service.NewPublicRelayError(s.publicErrorContext(), apiErr))
 	if err == nil {
 		_ = s.writeClientMessage(websocket.TextMessage, payload)
 	}
@@ -1056,21 +1057,24 @@ func buildResponsesWSCreateEvent(jsonData []byte, generate common.RawMessage, st
 	return event.Bytes(), nil
 }
 
-func buildResponsesWSErrorPayload(eventID, streamID string, apiErr *types.NewAPIError, upstreamURLs ...string) ([]byte, error) {
-	if apiErr == nil {
-		return nil, errors.New("api error is nil")
+func buildResponsesWSErrorPayload(eventID, streamID string, public *service.PublicRelayError, upstreamURLs ...string) ([]byte, error) {
+	if public == nil {
+		return nil, errors.New("public relay error is nil")
 	}
-	status := apiErr.StatusCode
+	status := public.StatusCode
 	if status == 0 {
 		status = http.StatusInternalServerError
 	}
-	openaiErr := apiErr.ToOpenAIError(upstreamURLs...)
+	openAIErr := public.OpenAIError()
+	// The connection-level context carries no channel addresses, so the caller
+	// passes the ones it collected from the request that produced the error.
+	openAIErr.Message = common.MaskSensitiveInfo(openAIErr.Message, upstreamURLs...)
 	return common.Marshal(&responsesWSErrorEvent{
 		Type:     "error",
 		Status:   status,
 		EventID:  eventID,
 		StreamID: streamID,
-		Error:    &openaiErr,
+		Error:    &openAIErr,
 	})
 }
 

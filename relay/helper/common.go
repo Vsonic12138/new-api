@@ -286,12 +286,13 @@ func writeStringData(c *gin.Context, str string) error {
 // writeRelayStreamError is the trusted gateway error path. Keep it separate from
 // upstream event sanitization so local validation and quota details survive.
 func writeRelayStreamError(c *gin.Context, format types.RelayFormat, apiErr *types.NewAPIError) error {
-	public := service.PublicRelayError(c, apiErr)
-	var payload any = map[string]any{"error": public.ToOpenAIError()}
+	public := service.NewPublicRelayError(c, apiErr)
+	openAIError := public.OpenAIError()
+	var payload any = map[string]any{"error": openAIError}
 	if format == types.RelayFormatClaude {
-		payload = map[string]any{"type": "error", "error": public.ToClaudeError()}
+		payload = map[string]any{"type": "error", "error": public.ClaudeError()}
 	} else if format == types.RelayFormatOpenAIResponses || format == types.RelayFormatOpenAIResponsesCompaction {
-		payload = map[string]any{"type": "error", "code": public.GetErrorCode(), "message": public.Error()}
+		payload = map[string]any{"type": "error", "code": openAIError.Code, "message": openAIError.Message}
 	}
 	encoded, err := common.Marshal(payload)
 	if err != nil {

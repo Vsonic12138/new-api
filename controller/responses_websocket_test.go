@@ -54,7 +54,9 @@ func assertResponsesPublicFrame(t *testing.T, expected string, actual map[string
 	assert.NotContains(t, string(encoded), "sensitive upstream detail")
 	assert.NotContains(t, string(encoded), "unrelated failure")
 	assert.NotContains(t, string(encoded), "Internal server error")
-	assert.Contains(t, string(encoded), "relay_")
+	// Every public failure names its gateway request, so the frame cannot be
+	// the vendor error it replaced.
+	assert.Contains(t, string(encoded), "request id:")
 	for _, key := range []string{"stream_id", "event_id", "response_id"} {
 		if value, exists := original[key]; exists {
 			assert.Equal(t, value, actual[key])
@@ -843,12 +845,12 @@ func TestResponsesWebSocketCancelErrorDoesNotFinishActiveRequest(t *testing.T) {
 
 func TestResponsesWebSocketInitialUpstreamRejectionRefundsReservation(t *testing.T) {
 	for _, tc := range []struct {
-		name, upstream, wantCode, privateMessage string
-		status                                   int
+		name, upstream, wantType, wantCode, privateMessage, forwarded string
+		status                                                        int
 	}{
-		{name: "structured error", upstream: `{"type":"error","response_id":"rejected","status":400,"error":{"type":"invalid_request_error","code":"invalid_input","message":"Invalid input"}}`, status: http.StatusBadRequest, wantCode: "relay_request_rejected", privateMessage: "Invalid input"},
+		{name: "structured error", upstream: `{"type":"error","response_id":"rejected","status":400,"error":{"type":"invalid_request_error","code":"invalid_input","message":"Invalid input"}}`, status: http.StatusBadRequest, wantType: "invalid_request_error", wantCode: "invalid_input", forwarded: "Invalid input"},
 		// A frame without an error object is still reported as a request error.
-		{name: "bare error", upstream: `{"type":"error","status":500,"message":"upstream rejected"}`, status: http.StatusBadGateway, wantCode: "relay_service_error", privateMessage: "upstream rejected"},
+		{name: "bare error", upstream: `{"type":"error","status":500,"message":"upstream rejected"}`, status: http.StatusBadGateway, wantType: "server_error", wantCode: "relay_service_error", privateMessage: "upstream rejected"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			preConsumed := make(chan int, 1)
@@ -885,9 +887,13 @@ func TestResponsesWebSocketInitialUpstreamRejectionRefundsReservation(t *testing
 			assert.Equal(t, "error", rejection["type"])
 			assert.Equal(t, float64(tc.status), rejection["status"])
 			rejectionError, _ := rejection["error"].(map[string]any)
-			assert.Equal(t, "new_api_error", rejectionError["type"])
+			assert.Equal(t, tc.wantType, rejectionError["type"])
 			assert.Equal(t, tc.wantCode, rejectionError["code"])
-			assert.NotContains(t, rejectionError["message"], tc.privateMessage)
+			if tc.forwarded != "" {
+				assert.Contains(t, rejectionError["message"], tc.forwarded)
+			} else {
+				assert.NotContains(t, rejectionError["message"], tc.privateMessage)
+			}
 			assert.Contains(t, rejectionError["message"], "responses-ws-billing")
 			assert.Equal(t, 2000, <-preConsumed, "the rejected request reserved quota before contacting upstream")
 			deadline := time.NewTimer(3 * time.Second)

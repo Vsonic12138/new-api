@@ -192,7 +192,7 @@ func appendStreamStatus(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, othe
 	}
 	if ss.EndError != nil {
 		apiErr := types.NewError(ss.EndError, types.ErrorCodeBadResponse)
-		streamInfo["end_error"] = RelayErrorLogMessage(apiErr)
+		streamInfo["end_error"] = RelayErrorLogMessage(ctx, apiErr)
 		recordRelayPayloadDiagnostic(ctx, apiErr)
 	}
 	if ss.ErrorCount > 0 {
@@ -200,7 +200,7 @@ func appendStreamStatus(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, othe
 		messages := make([]string, 0, len(ss.Errors))
 		for _, e := range ss.Errors {
 			apiErr := types.NewError(errors.New(e.Message), types.ErrorCodeBadResponse)
-			messages = append(messages, RelayErrorLogMessage(apiErr))
+			messages = append(messages, RelayErrorLogMessage(ctx, apiErr))
 			recordRelayPayloadDiagnostic(ctx, apiErr)
 		}
 		streamInfo["errors"] = messages

@@ -94,12 +94,12 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 	if c.Request != nil && c.Request.URL != nil {
 		other.SetPublic("request_path", c.Request.URL.Path)
 	}
-	publicError := PublicRelayError(c, err)
+	publicError := NewPublicRelayError(c, err)
 	other.SetPublic("error_type", types.ErrorTypeNewAPIError)
 	other.SetPublic("error_code", publicError.GetErrorCode())
 	other.SetPublic("status_code", publicError.StatusCode)
 	other.SetAdmin("upstream_error", relayErrorDiagnostic(c, err))
-	content := RelayErrorLogMessage(err)
+	content := RelayErrorLogMessage(c, err)
 	if !isLocalPublicRelayError(err) {
 		other.SetPublic("content_parts", []*common.Message{common.NewMessage(content)})
 	}

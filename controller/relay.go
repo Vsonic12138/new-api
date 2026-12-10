@@ -102,7 +102,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if newAPIError != nil {
 			service.RecordRequestPolicyTermination(c, newAPIError)
 			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
-			publicError := service.PublicRelayError(c, newAPIError)
+			publicError := service.NewPublicRelayError(c, newAPIError)
 			if relayFormat != types.RelayFormatOpenAIRealtime && c.Writer.Written() &&
 				strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
 				helper.StreamErrorData(c, relayFormat, newAPIError)
@@ -113,15 +113,15 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			}
 			switch relayFormat {
 			case types.RelayFormatOpenAIRealtime:
-				helper.WssError(c, ws, publicError.ToOpenAIError())
+				helper.WssError(c, ws, publicError.OpenAIError())
 			case types.RelayFormatClaude:
 				c.JSON(publicError.StatusCode, gin.H{
 					"type":  "error",
-					"error": publicError.ToClaudeError(),
+					"error": publicError.ClaudeError(),
 				})
 			default:
 				c.JSON(publicError.StatusCode, gin.H{
-					"error": publicError.ToOpenAIError(),
+					"error": publicError.OpenAIError(),
 				})
 			}
 		}

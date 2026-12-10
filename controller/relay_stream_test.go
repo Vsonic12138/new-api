@@ -16,6 +16,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -273,6 +274,7 @@ func TestRelayKeepAliveHonorsStreamSettings(t *testing.T) {
 }
 
 func TestRelayStreamErrorAfterKeepAlive(t *testing.T) {
+	require.NoError(t, i18n.Init())
 	for _, format := range []types.RelayFormat{types.RelayFormatClaude, types.RelayFormatOpenAI} {
 		t.Run(string(format), func(t *testing.T) {
 			recorder := httptest.NewRecorder()
@@ -286,8 +288,8 @@ func TestRelayStreamErrorAfterKeepAlive(t *testing.T) {
 			helper.StreamErrorData(c, format, apiError)
 			require.Equal(t, http.StatusOK, recorder.Code)
 			require.Equal(t, "text/event-stream", recorder.Header().Get("Content-Type"))
-			require.Contains(t, recorder.Body.String(), "relay_request_rejected")
-			require.NotContains(t, recorder.Body.String(), "upstream rejected input")
+			require.Contains(t, recorder.Body.String(), "invalid_request_error")
+			require.Contains(t, recorder.Body.String(), "upstream rejected input", "a parameter error keeps the masked upstream text")
 			require.NotContains(t, recorder.Body.String(), "provider.example")
 			status, ok := common.GetContextKeyType[*relaycommon.StreamStatus](c, constant.ContextKeyResponseStreamStatus)
 			require.True(t, ok)

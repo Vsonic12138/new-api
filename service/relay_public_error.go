@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -14,52 +15,122 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+// publicRelayErrorTextLimit bounds the upstream text published for parameter
+// and length errors, so a vendor cannot turn its error body into an unbounded
+// response.
+const publicRelayErrorTextLimit = 1024
+
+// safeUpstreamCode is the shape a vendor identifier must have before it is
+// forwarded as the public error code.
+var safeUpstreamCode = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
+
+const (
+	relayHistoryIncompatible   types.ErrorCode = "relay_history_incompatible"
+	relayContextLengthExceeded types.ErrorCode = "relay_context_length_exceeded"
+	relayContentRejected       types.ErrorCode = "relay_content_rejected"
+	relayRequestRejected       types.ErrorCode = "relay_request_rejected"
+	relayServiceUnavailable    types.ErrorCode = "relay_service_unavailable"
+	relayCapacityUnavailable   types.ErrorCode = "relay_capacity_unavailable"
+	relayTimeout               types.ErrorCode = "relay_timeout"
+	relayServiceError          types.ErrorCode = "relay_service_error"
+)
+
+// relayFailure is the gateway's interpretation of an upstream failure.
+//
+// code stays the gateway category so logs and stream status keep one stable
+// value. openAIType/openAICode and claudeType are what the client protocol
+// expects instead, because peers recognize standard codes: Codex looks for
+// context_length_exceeded, Claude Code for overloaded_error and the Anthropic
+// error types.
 type relayFailure struct {
-	code    types.ErrorCode
-	status  int
-	message string
+	code       types.ErrorCode
+	status     int
+	message    string // fixed text; also the English key of the console translation
+	openAIType string
+	openAICode string // empty means "the vendor code when it is safe, else invalid_request_error"
+	claudeType string
+	// forwardText publishes the masked upstream text: these categories are
+	// length and parameter problems that only the vendor text explains.
+	forwardText bool
 }
 
-// Public messages are also the English keys used by console log translation.
 var relayFailures = map[types.ErrorCode]relayFailure{
-	"relay_history_incompatible":    {"relay_history_incompatible", 400, "This conversation cannot continue. Start a new conversation or contact support with the request ID."},
-	"relay_context_length_exceeded": {"relay_context_length_exceeded", 400, "The input is too long. Shorten the conversation history and try again."},
-	"relay_content_rejected":        {"relay_content_rejected", 400, "The request was rejected by the model safety policy."},
-	"relay_request_rejected":        {"relay_request_rejected", 400, "The model could not process this request. Check the model and request parameters or contact support."},
-	"relay_service_unavailable":     {"relay_service_unavailable", 502, "The model service is currently unavailable. Try again later or contact support."},
-	"relay_capacity_unavailable":    {"relay_capacity_unavailable", 503, "The model service is busy. Try again later."},
-	"relay_timeout":                 {"relay_timeout", 504, "The model response timed out. Try again later."},
-	"relay_service_error":           {"relay_service_error", 502, "The model service encountered an error. Try again later or contact support."},
+	relayHistoryIncompatible: {
+		code: relayHistoryIncompatible, status: 400,
+		message:    "This conversation cannot continue. Start a new conversation or contact support with the request ID.",
+		openAIType: "invalid_request_error", openAICode: string(relayHistoryIncompatible), claudeType: "invalid_request_error",
+	},
+	relayContextLengthExceeded: {
+		code: relayContextLengthExceeded, status: 400,
+		message:    "The input is too long. Shorten the conversation history and try again.",
+		openAIType: "invalid_request_error", openAICode: "context_length_exceeded", claudeType: "invalid_request_error",
+		forwardText: true,
+	},
+	relayContentRejected: {
+		code: relayContentRejected, status: 400,
+		message:    "The request was rejected by the model safety policy.",
+		openAIType: "invalid_request_error", openAICode: "content_policy_violation", claudeType: "invalid_request_error",
+	},
+	relayRequestRejected: {
+		code: relayRequestRejected, status: 400,
+		message:    "The model could not process this request. Check the model and request parameters or contact support.",
+		openAIType: "invalid_request_error", openAICode: "", claudeType: "invalid_request_error",
+		forwardText: true,
+	},
+	relayServiceUnavailable: {
+		code: relayServiceUnavailable, status: 502,
+		message:    "The model service is currently unavailable. Try again later or contact support.",
+		openAIType: "server_error", openAICode: string(relayServiceUnavailable), claudeType: "api_error",
+	},
+	relayCapacityUnavailable: {
+		code: relayCapacityUnavailable, status: 503,
+		message:    "The model service is busy. Try again later.",
+		openAIType: "server_error", openAICode: string(relayCapacityUnavailable), claudeType: "overloaded_error",
+	},
+	relayTimeout: {
+		code: relayTimeout, status: 504,
+		message:    "The model response timed out. Try again later.",
+		openAIType: "server_error", openAICode: string(relayTimeout), claudeType: "api_error",
+	},
+	relayServiceError: {
+		code: relayServiceError, status: 502,
+		message:    "The model service encountered an error. Try again later or contact support.",
+		openAIType: "server_error", openAICode: string(relayServiceError), claudeType: "api_error",
+	},
 }
 
-func classifyRelayFailure(apiErr *types.NewAPIError) relayFailure {
+// classifyRelayFailure reports the public category and whether the upstream
+// error already carried a gateway-owned code. Such a code is re-rendered with
+// its fixed text: an upstream cannot bypass sanitization by sending a
+// gateway-shaped error with arbitrary text.
+func classifyRelayFailure(apiErr *types.NewAPIError) (relayFailure, bool) {
 	code := string(apiErr.GetErrorCode())
-	// Re-render our own codes from fixed messages too. Upstream cannot bypass
-	// sanitization by sending a gateway-shaped error with arbitrary text.
 	if failure, exists := relayFailures[apiErr.GetErrorCode()]; exists {
-		return failure
+		return failure, true
 	}
 	message := strings.ToLower(apiErr.Error())
 	switch {
 	case strings.Contains(message, "reasoning_content") &&
 		(strings.Contains(message, "must be passed back") || strings.Contains(message, "required")):
-		return relayFailures["relay_history_incompatible"]
+		return relayFailures[relayHistoryIncompatible], false
 	case code == "context_length_exceeded" || code == "max_context_length" ||
-		strings.Contains(message, "maximum context length") || strings.Contains(message, "context length exceeded"):
-		return relayFailures["relay_context_length_exceeded"]
+		strings.Contains(message, "maximum context length") || strings.Contains(message, "context length exceeded") ||
+		strings.Contains(message, "prompt is too long") || strings.Contains(message, "exceeds the context window"):
+		return relayFailures[relayContextLengthExceeded], false
 	case IsViolationFeeCode(apiErr.GetErrorCode()) || HasCSAMViolationMarker(apiErr) ||
 		code == "content_policy_violation" || code == "content_filter" || code == "prompt_blocked":
-		return relayFailures["relay_content_rejected"]
+		return relayFailures[relayContentRejected], false
 	case errors.Is(apiErr, context.DeadlineExceeded) || apiErr.StatusCode == 408 || apiErr.StatusCode == 504:
-		return relayFailures["relay_timeout"]
-	case apiErr.StatusCode == 429 || apiErr.StatusCode == 503 || code == "overloaded_error" || code == "rate_limit_error" || code == "rate_limit_exceeded":
-		return relayFailures["relay_capacity_unavailable"]
+		return relayFailures[relayTimeout], false
+	case apiErr.StatusCode == 429 || apiErr.StatusCode == 503 || apiErr.StatusCode == 529 ||
+		code == "overloaded_error" || code == "rate_limit_error" || code == "rate_limit_exceeded":
+		return relayFailures[relayCapacityUnavailable], false
 	case apiErr.StatusCode == 401 || apiErr.StatusCode == 402 || apiErr.StatusCode == 403 || types.IsChannelError(apiErr):
-		return relayFailures["relay_service_unavailable"]
+		return relayFailures[relayServiceUnavailable], false
 	case apiErr.StatusCode == 400 || apiErr.StatusCode == 413 || apiErr.StatusCode == 422 || code == "invalid_request_error":
-		return relayFailures["relay_request_rejected"]
+		return relayFailures[relayRequestRejected], false
 	default:
-		return relayFailures["relay_service_error"]
+		return relayFailures[relayServiceError], false
 	}
 }
 
@@ -82,38 +153,165 @@ func isLocalPublicRelayError(apiErr *types.NewAPIError) bool {
 	return false
 }
 
-// PublicRelayError builds a separate client-facing value. Never mutate the
-// original: channel health, retries and settlement need its original facts.
-func PublicRelayError(c *gin.Context, apiErr *types.NewAPIError) *types.NewAPIError {
+// PublicRelayError is the client-facing value of a relay failure. It is built
+// separately from the original, whose facts channel health, retries and
+// settlement keep reading.
+type PublicRelayError struct {
+	StatusCode int
+	code       types.ErrorCode
+	message    string
+	// The Claude schema has no code, and its message must stay recognizable to
+	// Claude Code, so that protocol gets its own type and message.
+	claudeMessage string
+	openAIType    string
+	openAICode    string
+	claudeType    string
+}
+
+func (e *PublicRelayError) GetErrorCode() types.ErrorCode { return e.code }
+
+func (e *PublicRelayError) Error() string { return e.message }
+
+func (e *PublicRelayError) OpenAIError() types.OpenAIError {
+	return types.OpenAIError{Message: e.message, Type: e.openAIType, Code: e.openAICode}
+}
+
+func (e *PublicRelayError) ClaudeError() types.ClaudeError {
+	return types.ClaudeError{Type: e.claudeType, Message: e.claudeMessage}
+}
+
+// NewPublicRelayError builds the public value. Never mutate the original:
+// channel health, retries and settlement need its original facts.
+func NewPublicRelayError(c *gin.Context, apiErr *types.NewAPIError) *PublicRelayError {
 	if apiErr == nil {
 		return nil
 	}
-	failure := classifyRelayFailure(apiErr)
+	if isLocalPublicRelayError(apiErr) {
+		// A gateway rejection keeps its own business reason; only the request
+		// id is added.
+		message := withPublicRequestID(c, maskedLocalError(c, apiErr))
+		return &PublicRelayError{
+			StatusCode:    apiErr.StatusCode,
+			code:          apiErr.GetErrorCode(),
+			message:       message,
+			claudeMessage: message,
+			openAIType:    string(types.ErrorTypeNewAPIError),
+			openAICode:    string(apiErr.GetErrorCode()),
+			claudeType:    string(apiErr.GetErrorCode()),
+		}
+	}
+	failure, gatewayOwned := classifyRelayFailure(apiErr)
+	message := localizedRelayFailure(c, failure)
+	if failure.forwardText && !gatewayOwned {
+		if text := upstreamErrorText(c, apiErr); strings.TrimSpace(text) != "" {
+			message = clampPublicErrorText(text)
+		}
+	}
+	public := &PublicRelayError{
+		StatusCode: failure.status,
+		code:       failure.code,
+		message:    withPublicRequestID(c, message),
+		openAIType: failure.openAIType,
+		openAICode: failure.openAICode,
+		claudeType: failure.claudeType,
+	}
+	if public.openAICode == "" {
+		public.openAICode = "invalid_request_error"
+		if !gatewayOwned {
+			if code := upstreamErrorCode(apiErr); safeUpstreamCode.MatchString(code) {
+				public.openAICode = code
+			}
+		}
+	}
+	public.claudeMessage = public.message
+	if failure.code == relayContextLengthExceeded && !strings.Contains(strings.ToLower(public.message), "prompt is too long") {
+		// Claude Code recognizes an over-long prompt by this phrase.
+		public.claudeMessage = "prompt is too long: " + public.message
+	}
+	return public
+}
+
+func localizedRelayFailure(c *gin.Context, failure relayFailure) string {
 	message := i18n.T(c, string(failure.code))
 	if message == string(failure.code) {
 		message = failure.message
 	}
-	if isLocalPublicRelayError(apiErr) {
-		failure.code, failure.status = apiErr.GetErrorCode(), apiErr.StatusCode
-		message = apiErr.MaskSensitiveError()
-		if c != nil {
-			message = apiErr.MaskSensitiveError(common.UpstreamAddresses(c)...)
-		}
-	}
-	if c != nil {
-		if requestID := c.GetString(common.RequestIdKey); requestID != "" && !strings.Contains(message, requestID) {
-			message = common.MessageWithRequestId(message, requestID)
-		}
-	}
-	return types.WithOpenAIError(types.OpenAIError{Message: message, Type: string(types.ErrorTypeNewAPIError), Code: string(failure.code)}, failure.status, types.ErrOptionWithSkipRetry())
+	return message
 }
 
-// RelayErrorLogMessage returns a stable English source for console translation.
-func RelayErrorLogMessage(apiErr *types.NewAPIError) string {
-	if isLocalPublicRelayError(apiErr) {
+// maskedLocalError keeps a gateway rejection readable while masking the
+// channel addresses configured for this request.
+func maskedLocalError(c *gin.Context, apiErr *types.NewAPIError) string {
+	if c == nil {
 		return apiErr.MaskSensitiveError()
 	}
-	return classifyRelayFailure(apiErr).message
+	return apiErr.MaskSensitiveError(common.UpstreamAddresses(c)...)
+}
+
+// upstreamErrorText is the vendor text alone: an OpenRouter-style error appends
+// its metadata to the error string, and metadata never becomes public.
+func upstreamErrorText(c *gin.Context, apiErr *types.NewAPIError) string {
+	text := ""
+	switch relayError := apiErr.RelayError.(type) {
+	case types.OpenAIError:
+		text = relayError.Message
+	case types.ClaudeError:
+		text = relayError.Message
+	}
+	if text == "" {
+		text = apiErr.Error()
+	}
+	if c == nil {
+		return common.MaskSensitiveInfo(text)
+	}
+	return common.MaskSensitiveInfo(text, common.UpstreamAddresses(c)...)
+}
+
+func upstreamErrorCode(apiErr *types.NewAPIError) string {
+	switch relayError := apiErr.RelayError.(type) {
+	case types.OpenAIError:
+		code, _ := relayError.Code.(string)
+		return code
+	case types.ClaudeError:
+		return relayError.Type
+	}
+	return ""
+}
+
+func clampPublicErrorText(text string) string {
+	if len(text) <= publicRelayErrorTextLimit {
+		return text
+	}
+	return strings.ToValidUTF8(text[:publicRelayErrorTextLimit], "") + "…"
+}
+
+func withPublicRequestID(c *gin.Context, message string) string {
+	if c == nil {
+		return message
+	}
+	if requestID := c.GetString(common.RequestIdKey); requestID != "" && !strings.Contains(message, requestID) {
+		return common.MessageWithRequestId(message, requestID)
+	}
+	return message
+}
+
+// RelayErrorLogMessage returns the console text of a failed relay request: the
+// masked upstream text for the categories whose public text forwards it, else
+// a stable English source for console translation.
+func RelayErrorLogMessage(c *gin.Context, apiErr *types.NewAPIError) string {
+	if apiErr == nil {
+		return ""
+	}
+	if isLocalPublicRelayError(apiErr) {
+		return maskedLocalError(c, apiErr)
+	}
+	failure, gatewayOwned := classifyRelayFailure(apiErr)
+	if failure.forwardText && !gatewayOwned {
+		if text := upstreamErrorText(c, apiErr); strings.TrimSpace(text) != "" {
+			return clampPublicErrorText(text)
+		}
+	}
+	return failure.message
 }
 
 // SanitizeRelayErrorPayload only interprets protocol error envelopes, never
@@ -180,10 +378,11 @@ func SanitizeRelayErrorPayload(c *gin.Context, payload []byte, claude bool) []by
 	}
 	apiErr := types.WithOpenAIError(upstream, status)
 	recordRelayPayloadDiagnostic(c, apiErr)
-	public := PublicRelayError(c, apiErr)
-	publicError := any(public.ToOpenAIError())
+	public := NewPublicRelayError(c, apiErr)
+	openAIError := public.OpenAIError()
+	publicError := any(openAIError)
 	if claude {
-		publicError = public.ToClaudeError()
+		publicError = public.ClaudeError()
 	}
 	result := map[string]any{"error": publicError}
 	if errValue.Get("status").Type == gjson.String && errValue.Get("code").Type == gjson.Number {
@@ -199,7 +398,7 @@ func SanitizeRelayErrorPayload(c *gin.Context, payload []byte, claude bool) []by
 		result["error"] = map[string]any{"code": public.StatusCode, "status": statusName, "message": public.Error()}
 	}
 	if kind == "error" && !root.Get("error").Exists() {
-		result = map[string]any{"type": kind, "code": public.GetErrorCode(), "message": public.Error()}
+		result = map[string]any{"type": kind, "code": openAIError.Code, "message": public.Error()}
 	}
 	if kind != "" {
 		switch kind {
@@ -236,7 +435,7 @@ func SanitizeRelayErrorPayload(c *gin.Context, payload []byte, claude bool) []by
 	encoded, err := common.Marshal(result)
 	if err != nil {
 		// The result contains only supported values and validated RawMessages.
-		return []byte(`{"error":{"type":"new_api_error","code":"relay_service_error","message":"The model service encountered an error."}}`)
+		return []byte(`{"error":{"type":"server_error","code":"relay_service_error","message":"The model service encountered an error. Try again later or contact support."}}`)
 	}
 	return encoded
 }

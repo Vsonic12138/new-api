@@ -946,8 +946,9 @@ func TestPluginConverterLeavesErrorsToTheHost(t *testing.T) {
 	outcome := harness.post(t, "/v1/chat/completions", relayTestBody)
 
 	assert.Equal(t, http.StatusBadRequest, outcome.status, outcome.body)
-	assert.Contains(t, outcome.body, "relay_request_rejected")
-	assert.NotContains(t, outcome.body, "bad prompt")
+	assert.Contains(t, outcome.body, `"type":"invalid_request_error"`)
+	assert.Contains(t, outcome.body, `"code":"invalid_request_error"`, "a body without a vendor code gets the standard identifier")
+	assert.Contains(t, outcome.body, "bad prompt", "a parameter error keeps the masked upstream text")
 	assert.Zero(t, outcome.quota)
 }
 
@@ -1130,11 +1131,11 @@ func respondWith(status int, contentType, body string) func(w http.ResponseWrite
 
 func TestPluginConverterMapsVendorErrors(t *testing.T) {
 	const rateLimited = `{"code":1302,"msg":"too many requests"}`
-	protocols := map[string]struct{ path, body, format string }{
-		"chat":      {path: "/v1/chat/completions", body: relayTestBody, format: `"code":"relay_capacity_unavailable"`},
-		"responses": {path: "/v1/responses", body: `{"model":"` + relayTestModel + `","input":"hello there"}`, format: `"code":"relay_capacity_unavailable"`},
-		"messages":  {path: "/v1/messages", body: `{"model":"` + relayTestModel + `","max_tokens":32,"messages":[{"role":"user","content":"hello there"}]}`, format: `"type":"error"`},
-		"gemini":    {path: "/v1beta/models/" + relayTestModel + ":generateContent", body: `{"contents":[{"role":"user","parts":[{"text":"hello there"}]}]}`, format: `"code":"relay_capacity_unavailable"`},
+	protocols := map[string]struct{ path, body, format, errorShape string }{
+		"chat":      {path: "/v1/chat/completions", body: relayTestBody, format: `"code":"relay_capacity_unavailable"`, errorShape: `"code":"relay_capacity_unavailable"`},
+		"responses": {path: "/v1/responses", body: `{"model":"` + relayTestModel + `","input":"hello there"}`, format: `"code":"relay_capacity_unavailable"`, errorShape: `"code":"relay_capacity_unavailable"`},
+		"messages":  {path: "/v1/messages", body: `{"model":"` + relayTestModel + `","max_tokens":32,"messages":[{"role":"user","content":"hello there"}]}`, format: `"type":"error"`, errorShape: `"type":"overloaded_error"`},
+		"gemini":    {path: "/v1beta/models/" + relayTestModel + ":generateContent", body: `{"contents":[{"role":"user","parts":[{"text":"hello there"}]}]}`, format: `"code":"relay_capacity_unavailable"`, errorShape: `"code":"relay_capacity_unavailable"`},
 	}
 	for name, protocol := range protocols {
 		t.Run("200 with an error code on "+name, func(t *testing.T) {
@@ -1146,8 +1147,8 @@ func TestPluginConverterMapsVendorErrors(t *testing.T) {
 			outcome := harness.post(t, protocol.path, protocol.body)
 
 			assert.Equal(t, http.StatusServiceUnavailable, outcome.status, outcome.body)
-			assert.Contains(t, outcome.body, "relay_capacity_unavailable")
-			assert.NotContains(t, outcome.body, "too many requests")
+			assert.Contains(t, outcome.body, protocol.errorShape, "capacity errors use the protocol's standard error")
+			assert.NotContains(t, outcome.body, "too many requests", "a capacity error keeps the fixed text")
 			assert.Contains(t, outcome.body, protocol.format, "the error comes in the client's protocol")
 			assert.Len(t, harness.upstream.captured(), 1)
 			assert.Zero(t, outcome.quota, "an error reply is refunded")
@@ -1162,10 +1163,10 @@ func TestPluginConverterMapsVendorErrors(t *testing.T) {
 		outcome := harness.post(t, "/v1/chat/completions", relayTestBody)
 
 		assert.Equal(t, http.StatusBadRequest, outcome.status, outcome.body)
-		assert.Contains(t, outcome.body, "relay_request_rejected")
-		assert.NotContains(t, outcome.body, "prompt too long")
-		assert.Contains(t, outcome.body, `"code":"relay_request_rejected"`)
-		assert.NotContains(t, outcome.body, `"code":"1214"`)
+		assert.Contains(t, outcome.body, `"type":"invalid_request_error"`)
+		assert.Contains(t, outcome.body, `"code":"1214"`, "a safe vendor identifier is kept")
+		assert.Contains(t, outcome.body, "prompt too long", "a parameter error keeps the masked upstream text")
+		assert.NotContains(t, outcome.body, "relay_request_rejected")
 		assert.Zero(t, outcome.quota)
 	})
 	for name, tc := range map[string]struct {
