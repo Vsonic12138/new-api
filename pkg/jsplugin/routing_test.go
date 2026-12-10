@@ -518,7 +518,7 @@ func TestGenericChannelTypesDoNotCreateLegacyIdentityConflicts(t *testing.T) {
 // TypeSafe 1.2.0 declares /v1/systemone and /typesafe/v1/systemone; the
 // declaration serves it and the copy is not added again.
 func TestPluginKeyAndKeyAddressesAreValidated(t *testing.T) {
-	for _, key := range []string{"api", "v1", "assets", "console"} {
+	for _, key := range []string{"api", "v1", "assets", "console", "image-workspace"} {
 		meta := Meta{APIVersion: 1, Key: key, Name: "Key", Version: "1.0.0", Author: AuthorMeta{Name: "Test"}, Models: []string{"model"}, FetchMode: "per_task"}
 		require.ErrorContains(t, ValidateV1Meta(meta), "is a reserved path segment", key)
 	}
@@ -674,5 +674,14 @@ func TestReservedRouteNamespacesCoverConsolePages(t *testing.T) {
 			continue
 		}
 		assert.Contains(t, reservedRouteNamespaces, "/"+name, "console page /%s", name)
+	}
+}
+
+func TestImageWorkspaceRejectsPluginRoutes(t *testing.T) {
+	for _, path := range []string{"/image-workspace", "/image-workspace/:task_id"} {
+		_, err := CompilePlugin(routingTestPluginSource("workspace-shadow", 0, `["model"]`,
+			fmt.Sprintf(`routes: [{method: "GET", path: %q, type: "query", render: "status"}],`, path),
+			`export const native = {status: function(ctx, task) { return task; }};`), Options{})
+		require.ErrorContains(t, err, "intersects reserved namespace /image-workspace")
 	}
 }
