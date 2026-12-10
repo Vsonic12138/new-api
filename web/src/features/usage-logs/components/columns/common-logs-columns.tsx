@@ -758,9 +758,12 @@ export function useCommonLogsColumns(
                 {promptTokens.toLocaleString()} /{' '}
                 {completionTokens.toLocaleString()}
               </span>
-              <div className='text-muted-foreground text-[11px]'>
-                <LogCacheUsage usage={cache} />
-              </div>
+              {/* A log without cache tokens has no cache metric to render. */}
+              {(cache.readTokens > 0 || cache.writeTokens > 0) && (
+                <div className='text-muted-foreground text-[11px]'>
+                  <LogCacheUsage usage={cache} />
+                </div>
+              )}
             </div>
           )
         },

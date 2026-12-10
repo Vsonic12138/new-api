@@ -96,19 +96,26 @@ export function CacheReadRate(props: { usage: CacheUsage }) {
 export function LogCacheUsage(props: { usage: CacheUsage }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const hasRead = props.usage.readTokens > 0
+  const hasWrite = props.usage.writeTokens > 0
+  // A log without cache tokens has nothing to show. Repeating "unknown" on
+  // every row of the compact views would only add noise; the details dialog
+  // still explains a missing rate where the reader looks for it.
+  if (!hasRead && !hasWrite) return null
   return (
     <span className='inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1'>
-      <span className='inline-flex flex-wrap items-center gap-x-1'>
-        {props.usage.readTokens > 0 ? (
+      {hasRead && (
+        <span className='inline-flex flex-wrap items-center gap-x-1'>
           <span>
-            {t('Cache')} ↓ {formatNumber(props.usage.readTokens, locale)} ·
+            {t('Cache')} ↓ {formatNumber(props.usage.readTokens, locale)}
+            {props.usage.readRate !== null && ' ·'}
           </span>
-        ) : (
-          <span>{t('Cache read rate')}:</span>
-        )}
-        <CacheReadRate usage={props.usage} />
-      </span>
-      {props.usage.writeTokens > 0 && (
+          {props.usage.readRate !== null && (
+            <CacheReadRate usage={props.usage} />
+          )}
+        </span>
+      )}
+      {hasWrite && (
         <span>
           {t('Cache')} ↑ {formatNumber(props.usage.writeTokens, locale)}
         </span>

@@ -239,6 +239,12 @@ test('desktop, mobile and details share the same cache read percentage', async (
       hidden: true,
     })
   ).toHaveLength(3)
+  expect(
+    within(screen.getByLabelText('Desktop tokens')).getByText('Cache ↓ 3,712 ·')
+  ).toBeInTheDocument()
+  expect(
+    within(screen.getByLabelText('Mobile tokens')).getByText('Cache ↓ 3,712 ·')
+  ).toBeInTheDocument()
 })
 
 test('the shared cache metric explains the denominator on keyboard focus and tap', async () => {
@@ -290,15 +296,46 @@ test('cache-only Anthropic requests remain visible across all views', async () =
   ).toBeInTheDocument()
 })
 
-test('legacy zero appears as unknown rather than a measured zero percent in every view', async () => {
+test('a log without readable cache data shows no rate in the compact views', async () => {
   await renderViews({ cache_tokens: 0 })
+  // The compact views drop an unknown rate instead of repeating it on every
+  // row; the details dialog still explains the missing value.
+  expect(
+    within(screen.getByLabelText('Desktop tokens')).queryByRole('button', {
+      name: /Cache read rate/,
+      hidden: true,
+    })
+  ).not.toBeInTheDocument()
+  expect(
+    within(screen.getByLabelText('Mobile tokens')).queryByRole('button', {
+      name: /Cache read rate/,
+      hidden: true,
+    })
+  ).not.toBeInTheDocument()
   expect(
     screen.getAllByRole('button', {
       name: 'Cache read rate: Unknown',
       hidden: true,
     })
-  ).toHaveLength(3)
+  ).toHaveLength(1)
   expect(screen.queryByText('0.0%')).not.toBeInTheDocument()
+})
+
+test('a log with cache writes but no reads keeps only the write metric', async () => {
+  await renderViews({ cache_tokens: 0, cache_write_tokens: 200 })
+  for (const label of ['Desktop tokens', 'Mobile tokens']) {
+    const section = within(screen.getByLabelText(label))
+    expect(section.getByText('Cache ↑ 200')).toBeInTheDocument()
+    expect(
+      section.queryByRole('button', { name: /Cache read rate/, hidden: true })
+    ).not.toBeInTheDocument()
+  }
+  expect(
+    screen.getAllByRole('button', {
+      name: 'Cache read rate: Unknown',
+      hidden: true,
+    })
+  ).toHaveLength(1)
 })
 
 test('cache percentages and labels update with all interface languages and invalid-locale fallback', async () => {
