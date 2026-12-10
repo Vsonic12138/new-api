@@ -82,11 +82,11 @@
 
 工具链：Go 1.26.10（临时目录）、Bun 1.4.4。以下命令在候选工作树执行。
 
-- `go test ./service ./relay/... ./controller`：相关后端包回归通过，包含公开错误、工具历史、流式生命周期、使用量、退款与结算断言。
+- `go test ./service ./relay/... ./controller` 及 `go test ./router ./i18n`：相关后端包回归通过，包含公开错误、工具历史、流式生命周期、使用量、退款与结算断言。
 - `cd relaykit && GOWORK=off go test ./relayconvert/reasoning` 与 `GOWORK=off go build ./...`：通过。新增 Claude 字符串历史保留的回归先复现失败，再修正并通过。
 - 前端 `bun check -b`：1,563 文件 / 2 项目无类型错误。受影响 channels、usage-logs 及页脚测试：67 个测试文件、943 个用例通过。
-- 本次涉及 TS/TSX 文件定向 lint 与保留版权头的格式化检查通过。全量 `bun run lint` 存在其他文件的既有错误（例如 `src/lib/utils.ts`、`scripts/sync-i18n.mjs`），没有扩大本次范围修改。
-- 生产构建与全量 Go 检查：构建后记录；首次全量 Go 检查因尚未生成 `web/dist` 无法编译根包。广范围检查另外发现原有 `/image-workspace` 页面缺少插件路由保留命名空间，`TestReservedRouteNamespacesCoverConsolePages` 失败。`pkg/jsplugin` 与该页面在本次功能 diff 中均无改动。这是合并候选推进前需要解决的既有集成问题，未为使检查变绿而跳过测试。
+- 候选相对 `origin/custom-main` 的 20 个 TS/TSX 文件定向 lint 通过。本次手写 TS/TSX 格式检查通过；生成器输出的 `custom-changelog.ts` 已保留原版权头格式化后单独归档。全量 `bun run lint` 存在其他文件的既有错误（例如 `src/lib/utils.ts`、`scripts/sync-i18n.mjs`），没有扩大本次范围修改。
+- `bun run build`：生产构建通过；构建脚本已在功能提交 `fe8912d36` 之后同步二开日志，包含本次功能。首次全量 Go 检查因尚未生成 `web/dist` 无法编译根包，构建完成后，`go test ./...` 全量通过。广范围检查另外发现原有 `/image-workspace` 页面缺少插件路由保留命名空间，现已加入宿主保留列表。原有页面覆盖测试及新增的插件 key、页面和子路径占用拒绝回归通过。修复同步更新了宿主保留路径与 `pluginkit.NewAPIReservedKeys()` 的对外列表，不变更插件 DTO 或元数据。`cd pluginkit && GOWORK=off go build ./... && GOWORK=off go test ./...` 通过。
 
 真实数据库矩阵均使用 `/tmp/newapi-db-matrix/` 下的隔离数据，不连接生产：
 
@@ -99,6 +99,8 @@
 结算及任务验证命令为 `go run /tmp/newapi-db-matrix/verify.go sqlite`（另两项参数为 `mysql`、`postgres`）。覆盖：最终差额封顶与耗尽持久化、退款零下限、预扣仍拒绝超额、无限计划 int64 边界、100% 进度但未终结任务、超时查询、重复 schema 启动和已有数据保留。本次合并无模型或迁移定义变更，不依赖最低数据库版本专有行为。
 
 独立日志库回归命令：设置隔离的 `TEST_RESPONSES_SQL_DSN` 和 `TEST_RESPONSES_LOG_SQL_DSN` 后，执行 `go test ./controller -run 'TestResponses(StreamOutcomesPreserveAccounting|WebSocketInitialUpstreamRejectionRefundsReservation)' -count=1`。覆盖请求拒绝退款、开始输出后失败的扣费、usage 缺失、实际 usage、SSE / WS 协议及后续请求可用性。结果日志在临时目录的 `*-relay-tests.log`。
+
+功能提交：`fe8912d36`。集成路由修复提交：`7183a13b0`。两项独立提交，便于复核和回退。
 
 ### 实际限制
 
