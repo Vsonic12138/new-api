@@ -16,7 +16,10 @@ func NormalizeDeepSeekReplay(body []byte, claudeMessages bool) ([]byte, error) {
 		return nil, fmt.Errorf("invalid JSON in DeepSeek compatibility request")
 	}
 	root := ojson.ParseBytes(body)
-	if !strings.HasPrefix(strings.ToLower(root.Get("model").String()), "deepseek-") ||
+	// The channel switch is an explicit opt-in, so any vendor naming that
+	// carries the model family matches: deepseek-ai/DeepSeek-V3.2,
+	// deepseek/deepseek-v3.2 and Pro/deepseek-ai/... included.
+	if !strings.Contains(strings.ToLower(root.Get("model").String()), "deepseek") ||
 		root.Get("thinking.type").String() == "disabled" || root.Get("reasoning.effort").String() == "none" ||
 		root.Get("reasoning_effort").String() == "none" ||
 		(root.Get("enable_thinking").Exists() && root.Get("enable_thinking").Type == ojson.False) {
