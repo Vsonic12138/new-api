@@ -117,7 +117,7 @@
 
 ### 实际限制
 
-- 2026-12-11 已合并并推送 `custom-main`；服务器 SSH 握手失败，未上传或部署，线上仍运行原二开版本。未改变线上渠道开关。
+- 2026-12-11 首次部署因服务器 SSH 握手失败未执行；复核调整后已从 `4f4d9b4e2` 部署上线，见文末发布记录。未改变线上渠道开关，DeepSeek 兼容仍需管理员按渠道开启。
 - 本轮统一标准 Chat / Messages / Responses / Realtime 的中转错误出口；原生异步任务插件、legacy Task 与 Midjourney 专有错误响应尚未纳入统一公开错误契约，不能声称所有接口均覆盖。
 - 历史日志无法可靠区分“没有缓存读取字段”和“真实零命中”，此时显示“未知”，不伪造 0%。
 - 已发送的 HTTP 状态不能改写；错误通过原协议终止事件表达。未增加故障触发兼容重试，也不承诺占位可代替真实推理历史。
@@ -141,3 +141,11 @@
 - 400 类错误中的渠道凭据、权限与余额问题改归 `relay_service_unavailable`（固定文案、502、不透传）：Gemini `API key not valid`、DashScope `code=Arrearage` 这类上游 400 此前会被当作参数错误透传，用户会误以为自己的令牌失效；判定依据是上游 message 与 code 中的凭据、权限或余额关键词。
 - DeepSeek 兼容的模型匹配从 `deepseek-` 前缀放宽为模型名包含 `deepseek`，因为渠道开关已是显式 opt-in，第三方命名（`deepseek-ai/...`、`deepseek/...`、`Pro/deepseek-ai/...`）此前会让开关静默失效。
 - 日志列表隐藏未知缓存读取率：紧凑视图没有缓存读取 token 时不显示读取率、没有读写时整段不渲染，详情弹窗保留“未知”及说明；计算逻辑不变。
+
+### 2026-12-11 发布记录
+
+- `custom-main` 从 `95a40600c` 快进到 `4f4d9b4e2`，推送到 `origin/custom-main`。其中代码提交为 `5877e97b9`、`ef2cee094`、`daf220ef6`、`d5f93cae6`，另有文档提交 `8bb5918f6` 和更新日志提交 `4f4d9b4e2`。
+- 发布前复核：`go test ./service ./relay/... ./controller ./router ./i18n` 通过；relaykit 中的 `GOWORK=off go build ./...` 和 `go test ./relayconvert/reasoning` 通过；前端 `bun run typecheck` 通过，usage-logs 与 channels 共 67 个测试文件、944 个用例通过。本次没有数据库模型或迁移变更。
+- 服务器 SSH 已恢复。在干净的 `4f4d9b4e2` 上执行 `TMPDIR=/tmp ./scripts/deploy-remote.sh`，退出码 0：远端校验大小后备份旧二进制为 `new-api-custom.bak-20261210-120444`，原子替换并重启容器，健康检查通过。
+- 发布后核验：容器 `new-api` 状态为 healthy；公网 `/api/status` 返回 `success: true`，版本 `v1.0.0-rc.52+custom`。公网与服务器本机的前端主资源均从 `index.316138ac15.js` 变为 `index.4bf6517408.js`，与本次构建一致。
+- 回滚：把 `/opt/new-api/bin/new-api-custom.bak-20261210-120444` 复制回 `new-api-custom`，再重启容器，步骤见部署指南。
